@@ -36,8 +36,13 @@ function decide({ dir, version, platform, env, exists, read }) {
   return { action: complete ? 'ok' : 'unpack' };
 }
 
-function electronDir() {
-  try { return path.dirname(require.resolve('electron/package.json')); } catch { return null; }
+/**
+ * This repo's own node_modules\electron, or null. Never require.resolve: that walks up to every parent folder's node_modules,
+ * so an --omit=dev install (no electron here) would repair, download into, another project's electron (PR #287 Dexter 7).
+ */
+function electronDir({ repo = path.join(__dirname, '..'), exists = fs.existsSync } = {}) {
+  const dir = path.join(repo, 'node_modules', 'electron');
+  return exists(path.join(dir, 'package.json')) ? dir : null;
 }
 
 async function main() {
@@ -79,4 +84,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { decide };
+module.exports = { decide, electronDir };

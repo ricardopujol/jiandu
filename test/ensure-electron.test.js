@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const path = require('path');
-const { decide } = require('../scripts/ensure-electron');
+const { decide, electronDir } = require('../scripts/ensure-electron');
 
 // A fake disk: the paths that exist, and the text of the ones that are read. Keys use the platform's separator.
 function disk(files) {
@@ -86,4 +86,16 @@ test('npm_config_platform=win32 is this platform: a broken install is still unpa
 
 test('no electron package installed (a production-only install): nothing is done', () => {
   assert.strictEqual(on({}, { dir: null }), 'skip');
+});
+
+test('Dexter 7: electron is looked for only in this repo\'s own node_modules', () => {
+  const repo = path.join('C:', 'src', 'shell', 'jiandu');
+  const own = path.join(repo, 'node_modules', 'electron');
+  assert.strictEqual(electronDir({ repo, exists: (p) => p === path.join(own, 'package.json') }), own);
+});
+
+test('Dexter 7: an electron in a parent folder\'s node_modules is never used (an --omit=dev install skips)', () => {
+  const repo = path.join('C:', 'src', 'shell', 'jiandu');
+  const parent = path.join('C:', 'src', 'shell', 'node_modules', 'electron', 'package.json');
+  assert.strictEqual(electronDir({ repo, exists: (p) => p === parent }), null);
 });
