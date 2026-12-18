@@ -72,7 +72,8 @@ These need something more. Without them, the rest of the app works.
 - Windows 10 or 11 (x64)
 - Node.js 22 or later
 - Git
-- [Claude Code](https://code.claude.com/docs) installed and logged in (`claude` on PATH)
+- [Claude Code](https://code.claude.com/docs) installed and logged in (`claude` on PATH). Jiandu's mod
+  (`mods/claude-custom`) loads only from Claude Code 2.1.290; with an older CLI the session runs without it.
 - Optional: the .NET 10 SDK and the Visual Studio C++ build tools, for the fast hook helper
 
 ## Quick start
@@ -90,7 +91,8 @@ node bin/claude-custom.js C:\path\to\your\project
 - `npm run build:helper` is optional but recommended. It builds `.harness\hook-helper.exe`, which feeds hook
   events to the app. It uses Native AOT when the .NET 10 SDK is installed, and otherwise falls back to the
   .NET Framework compiler that ships with Windows (slower per hook, but it works). Without the helper, the app
-  runs without hooks: the agents panel, the hook-driven status and Claude's panel stay off.
+  runs without hooks: the agents panel (its cards come from hook events), the hook-driven status and Claude's
+  panel stay off.
 - `node bin/claude-custom.js` with no folder opens the folder you are standing in. `--home` opens Jiandu Home,
   and `--help` lists the rest. Run `npm link` once to get a `claude-custom` command.
 - `npm start` opens Jiandu on its own folder, because npm runs scripts from the package root.
@@ -130,6 +132,27 @@ Jiandu that is already running uses that Jiandu's environment, not the launch's.
 **Themes.** `registry/projects.json` maps a project path to a theme in `registry/themes/`; `"*"` is the
 fallback for unlisted projects. A missing or broken registry falls back to the built-in default.
 
+## What leaves your machine
+
+The `claude` process that Jiandu runs talks to Anthropic as it always does. Jiandu itself makes these calls:
+
+- **Plan quota**: Jiandu reads the OAuth access token that Claude Code keeps in `~\.claude\.credentials.json`
+  (or under `CLAUDE_CONFIG_DIR`) and sends it to `https://api.anthropic.com/api/oauth/usage`, which reports the
+  5-hour and weekly windows. That endpoint has no public documentation and can change.
+- **Ask with Haiku or Sonnet**: Jiandu runs your own `claude` CLI with the question and the repo excerpts it
+  answers from (or the code you selected). It goes to Anthropic on your plan, with no tools, settings or MCP
+  servers loaded.
+- **Models panel**: Jiandu fetches OpenRouter's public model catalogue (`https://openrouter.ai/api/v1/models`)
+  with no key, and caches it on disk.
+- **Git panel and issues**: Jiandu runs your own `gh` CLI, if it is installed, to read the repo's pull requests
+  and issues on GitHub.
+- **Claude's panel**: the page Claude builds has no network of its own. A request from it goes out only to a
+  host you approved for that panel.
+
+Everything else stays on `127.0.0.1`: Ollama (`127.0.0.1:11434`, for Ask and the session summary), the Preview
+panel (local dev servers only), the host's WebSocket and the mod's feed. The app's Chromium resolves no host
+name but loopback, and links you click open in your default browser.
+
 ## The worktree layout
 
 Jiandu understands two layouts:
@@ -150,7 +173,8 @@ those are absent, those parts have nothing to show.
 npm test                # the full suite (node --test)
 npm run test:changed    # only the tests for what changed since develop (another base after --)
 npm run test:file -- test/some.test.js
-node host/smoke-test.js # boots the real claude in a pty and checks a client receives its output (no Electron)
+node host/smoke-test.js # boots the real claude in a pty and checks a client receives its output (no Electron;
+                        # needs a logged-in claude)
 npm run mutate          # mutation testing with Stryker
 ```
 
