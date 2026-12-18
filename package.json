@@ -8,6 +8,7 @@
     "claude-custom": "bin/claude-custom.js"
   },
   "scripts": {
+    "postinstall": "node scripts/ensure-electron.js",
     "start": "electron .",
     "host": "node host/host.js",
     "test": "node scripts/with-heavy-lock.js node --test --test-concurrency=2 \"test/**/*.test.js\"",
