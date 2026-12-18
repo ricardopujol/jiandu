@@ -25,6 +25,8 @@ const EXE = 'electron.exe';
  */
 function decide({ dir, version, platform, env, exists, read }) {
   if (platform !== 'win32' || !dir) return { action: 'skip' };
+  // Electron's install.js downloads for npm_config_platform when it is set: a binary for another platform is the user's choice.
+  if (env.npm_config_platform && env.npm_config_platform !== 'win32') return { action: 'skip' };
   if (env.ELECTRON_SKIP_BINARY_DOWNLOAD || env.ELECTRON_OVERRIDE_DIST_PATH) return { action: 'skip' };
   const text = (p) => { try { return String(read(p)); } catch { return null; } };
   const named = text(path.join(dir, 'path.txt'));

@@ -74,6 +74,16 @@ test('other platforms are left to electron itself', () => {
   assert.strictEqual(on({}, { platform: 'linux' }), 'skip');
 });
 
+test('Dexter 6: an install for another platform (npm_config_platform, as electron\'s install.js reads it) is left alone', () => {
+  assert.strictEqual(on({}, { env: { npm_config_platform: 'linux' } }), 'skip');
+  assert.strictEqual(on({ 'E/path.txt': 'electron' }, { env: { npm_config_platform: 'linux' } }), 'skip');
+});
+
+test('npm_config_platform=win32 is this platform: a broken install is still unpacked', () => {
+  assert.strictEqual(on({}, { env: { npm_config_platform: 'win32' } }), 'unpack');
+  assert.strictEqual(on({}, { env: { npm_config_platform: '' } }), 'unpack');
+});
+
 test('no electron package installed (a production-only install): nothing is done', () => {
   assert.strictEqual(on({}, { dir: null }), 'skip');
 });
