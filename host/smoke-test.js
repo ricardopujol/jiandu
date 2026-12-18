@@ -7,8 +7,10 @@
  */
 
 const { spawn } = require('child_process');
+const crypto = require('crypto');
 const path = require('path');
 const WebSocket = require('ws');
+const { launchEnv } = require('./launch-target');
 
 const PORT = 7699; // isolated from the default dev port
 const TIMEOUT_MS = 20000;
@@ -22,8 +24,14 @@ function finish(code, msg) {
   process.exit(code);
 }
 
+// The host refuses a client without its session token (host/gatekeeper.js). It takes the token from
+// CLAUDE_CUSTOM_TOKEN when one is given, so the test names its own and presents it in the URL.
+const TOKEN = crypto.randomBytes(24).toString('hex');
+
+// launchEnv's clean slate (what bin/claude-custom.js starts the app with): run from a terminal inside
+// Jiandu, the inherited CLAUDE_CUSTOM_* would point this host at that session's folder, port and token.
 host = spawn(process.execPath, [path.join(__dirname, 'host.js')], {
-  env: { ...process.env, CLAUDE_CUSTOM_PORT: String(PORT) },
+  env: { ...launchEnv(process.env, process.cwd()), CLAUDE_CUSTOM_PORT: String(PORT), CLAUDE_CUSTOM_TOKEN: TOKEN },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
 
@@ -35,7 +43,7 @@ const deadline = setTimeout(() => {
 }, TIMEOUT_MS);
 
 setTimeout(() => {
-  const ws = new WebSocket(`ws://127.0.0.1:${PORT}`);
+  const ws = new WebSocket(`ws://127.0.0.1:${PORT}/?token=${TOKEN}`);
 
   ws.on('open', () => {
     console.log('[test] attached');
