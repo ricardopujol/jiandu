@@ -100,20 +100,35 @@ Jiandu keeps its runtime state in `.harness\` inside the clone (gitignored) and 
 
 ## Configuration
 
-Environment variables:
+Jiandu reads a few environment variables. Which ones reach it depends on how you start it:
 
-| Variable | Effect |
-|---|---|
-| `CLAUDE_CUSTOM_BIN` | The `claude` binary to run. By default Jiandu looks for the npm install, then `~\.local\bin`, then PATH. |
-| `CLAUDE_CUSTOM_PORT` | A fixed port for one launch (that launch is single-tab). By default the port is derived from the worktree's path. |
-| `CLAUDE_CUSTOM_CONPTY` | `builtin` runs the pty on the OS's ConPTY instead of node-pty's bundled one. The bundled one is what lets the CLI's status protocol work. |
-| `CLAUDE_CUSTOM_HELPER` | The path of the hook helper, instead of `.harness\hook-helper.exe`. |
-| `CLAUDE_CUSTOM_SHELL` | The program a shell tab runs (for example `pwsh -NoLogo`). By default PowerShell 7, else Windows PowerShell. |
-| `CLAUDE_CUSTOM_MOD`, `CLAUDE_CUSTOM_CANVAS_MCP` | `0` / `off` turns off the mod or Claude's panel. Both are also checkboxes in the Style panel. |
+- **The launcher** (`node bin/claude-custom.js`) starts Jiandu with a clean environment. Of these variables,
+  only `CLAUDE_CUSTOM_SHELL` gets through; it drops every other `CLAUDE_CUSTOM_*` variable.
+- **`npm start`** (from the clone) passes the whole environment. It opens the folder named by
+  `CLAUDE_CUSTOM_CWD`, else the clone itself:
+
+  ```powershell
+  $env:CLAUDE_CUSTOM_CWD = 'C:\path\to\your\project'
+  $env:CLAUDE_CUSTOM_CONPTY = 'builtin'
+  npm start
+  ```
+
+The variables apply to the Jiandu process they start and to every session it opens. A launch handed to a
+Jiandu that is already running uses that Jiandu's environment, not the launch's.
+
+| Variable | Reaches Jiandu through | Effect |
+|---|---|---|
+| `CLAUDE_CUSTOM_SHELL` | the launcher and `npm start` | The program a shell tab runs (for example `pwsh -NoLogo`). By default PowerShell 7, else Windows PowerShell. |
+| `CLAUDE_CUSTOM_CWD` | `npm start` | The folder to open. |
+| `CLAUDE_CUSTOM_BIN` | `npm start` | The `claude` binary to run. By default Jiandu looks for the npm install, then `~\.local\bin`, then PATH. With it set, the mod and Claude's panel are off unless `CLAUDE_CUSTOM_MOD` / `CLAUDE_CUSTOM_CANVAS_MCP` say `1`. |
+| `CLAUDE_CUSTOM_PORT` | `npm start` | A fixed port (the window is then single-tab). By default the port is derived from the worktree's path. |
+| `CLAUDE_CUSTOM_CONPTY` | `npm start` | `builtin` runs the pty on the OS's ConPTY instead of node-pty's bundled one. The bundled one is what lets the CLI's status protocol work. |
+| `CLAUDE_CUSTOM_HELPER` | `npm start` | The path of the hook helper, instead of `.harness\hook-helper.exe`. |
+| `CLAUDE_CUSTOM_MOD`, `CLAUDE_CUSTOM_CANVAS_MCP` | `npm start` | `0` / `off` turns off the mod or Claude's panel; `1` / `on` turns it on. Both are also checkboxes in the Style panel, which work however you start Jiandu. |
+| `CLAUDE_CUSTOM_REGISTRY` | `npm start` | Another theme registry folder (see Themes). |
 
 **Themes.** `registry/projects.json` maps a project path to a theme in `registry/themes/`; `"*"` is the
 fallback for unlisted projects. A missing or broken registry falls back to the built-in default.
-`CLAUDE_CUSTOM_REGISTRY` points at another registry folder.
 
 ## The worktree layout
 
