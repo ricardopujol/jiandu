@@ -1,17 +1,11 @@
-# claude-custom — Documentation Index
+# Documentation
 
-| Doc | Role |
-|-----|------|
-| [`CLAUDECUSTOM_BUILD_LOG.md`](CLAUDECUSTOM_BUILD_LOG.md) | **Living source of truth.** Build state, divergences from the plan, problems, solutions, learnings, decisions. Canonical — wins any disagreement with another doc or the code. |
-| [`CLAUDE_CUSTOM_DESIGN.md`](CLAUDE_CUSTOM_DESIGN.md) | **Frozen original plan and design** (2026-09-11). Never edited by `/sync-docs`. ⚠️ Known stale in places — see the build log's *Document Changes*. |
-| [`GAMIFICATION_DESIGN.md`](GAMIFICATION_DESIGN.md) | Feature catalogue for the gamification layer. ⚠️ Header still reads "Designed, not started" while roughly half of it is built. |
-| [`handoffs/`](handoffs/) | Versioned session handoffs from `/handoff`. |
+Two design documents are published here:
 
-## Status Legend
-🔵 Planned · 🟡 In Progress · 🟣 Testing · 🟢 Done · ⚪ Parked · 🔴 Blocked
+| Doc | What it is |
+|-----|------------|
+| [`CLAUDE_CUSTOM_DESIGN.md`](CLAUDE_CUSTOM_DESIGN.md) | The original plan and design (2026-09-11), kept frozen. The app has moved on since, so parts of it are out of date. |
+| [`GAMIFICATION_DESIGN.md`](GAMIFICATION_DESIGN.md) | The feature catalogue for the gamification layer. Its header still reads "Designed, not started", but about half of it is built. |
 
-## Notes
-- These docs are mirrored to the Obsidian vault at
-  `Ricardo-Pujol-Obsidian-Vault/Tools/VibeCode/claude-custom/`.
-- Everything under `documentation/` except this README is gitignored by default — the vault is the
-  shared copy. The two design docs predate that rule and remain tracked.
+The living build log, session handoffs and later design notes are kept privately and are not in this repository.
+For how to install, run and test the app, see the [root README](../README.md).
