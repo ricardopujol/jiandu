@@ -12,9 +12,9 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
 const net = require('net');
-const os = require('os');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
+const { tmpDir } = require('./tmp-dir');
 
 const CSC = path.join(process.env.WINDIR || process.env.SystemRoot || 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
 const SOURCE = path.join(__dirname, '..', 'helper', 'hook-helper.cs');
@@ -24,13 +24,9 @@ const skip = process.platform !== 'win32' ? 'the hook helper is Windows only'
 const PAYLOAD = '{"transcript_path":"C:\\\\Users\\\\José\\\\ü\\\\t.jsonl","description":"Revisión del código"}';
 
 let exe = null;
-let dir = null;
-// Best effort: a temp folder left behind must not fail the run.
-test.after(() => { try { if (dir) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } catch { /* left in %TEMP% */ } });
 function helperExe() {
   if (exe) return exe;
-  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hook-helper-'));
-  const out = path.join(dir, 'hook-helper.exe');
+  const out = path.join(tmpDir('hook-helper-'), 'hook-helper.exe');
   const r = spawnSync(CSC, ['/nologo', '/optimize+', `/out:${out}`, SOURCE], { encoding: 'utf8' });
   assert.strictEqual(r.status, 0, `csc.exe failed: ${r.stdout}${r.stderr}`);
   exe = out;
@@ -47,6 +43,7 @@ function relay(payload, { detached }) {
     const chunks = [];
     let ended = false;
     let exited = false;
+    let child = null;
     const done = () => { if (ended && exited) resolve(Buffer.concat(chunks)); };
     const server = net.createServer((sock) => {
       sock.on('data', (d) => chunks.push(d));
@@ -54,12 +51,17 @@ function relay(payload, { detached }) {
     });
     server.on('error', reject);
     server.listen(`\\\\.\\pipe\\${name}`, () => {
-      const child = spawn(helperExe(), ['--pipe', name, '--event', 'PreToolUse'], { stdio: ['pipe', 'ignore', 'ignore'], detached, windowsHide: true });
+      // kill-test-ok: the helper exits by itself within its 80 ms connect timeout; the promise waits for its exit, and the timer below kills it
+      child = spawn(helperExe(), ['--pipe', name, '--event', 'PreToolUse'], { stdio: ['pipe', 'ignore', 'ignore'], detached, windowsHide: true });
       child.on('error', reject);
       child.on('exit', (code) => { if (code !== 0) return reject(new Error(`helper exited ${code}`)); exited = true; done(); });
       child.stdin.end(Buffer.from(payload, 'utf8'));
     });
-    setTimeout(() => { server.close(); reject(new Error('no line reached the pipe in 15 s')); }, 15000).unref();
+    setTimeout(() => {
+      try { if (child && child.exitCode === null) child.kill(); } catch { /* already gone */ }
+      server.close();
+      reject(new Error('no line reached the pipe in 15 s'));
+    }, 15000).unref();
   });
 }
 
