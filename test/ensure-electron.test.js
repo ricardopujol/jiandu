@@ -14,47 +14,66 @@ function disk(files) {
   };
 }
 const DIR = 'E';
+const VERSION = '33.4.11';
+// A complete install, exactly as electron's install.js leaves it.
+const COMPLETE = { 'E/dist/electron.exe': '', 'E/dist/version': VERSION, 'E/path.txt': 'electron.exe' };
+const on = (files, extra = {}) => decide({ dir: DIR, version: VERSION, platform: 'win32', env: {}, ...disk(files), ...extra }).action;
 
 test('a complete install is left alone', () => {
-  const d = disk({ 'E/dist/electron.exe': '', 'E/path.txt': 'electron.exe' });
-  assert.strictEqual(decide({ dir: DIR, platform: 'win32', env: {}, ...d }).action, 'ok');
+  assert.strictEqual(on(COMPLETE), 'ok');
+});
+
+test('a dist/version with a leading v counts, as electron\'s own isInstalled() reads it', () => {
+  assert.strictEqual(on({ ...COMPLETE, 'E/dist/version': 'v' + VERSION }), 'ok');
 });
 
 test('the Node 26 shape (dist holds only the licence file, no path.txt) is unpacked', () => {
-  const d = disk({ 'E/dist/LICENSES.chromium.html': '' });
-  assert.strictEqual(decide({ dir: DIR, platform: 'win32', env: {}, ...d }).action, 'unpack');
+  assert.strictEqual(on({ 'E/dist/LICENSES.chromium.html': '' }), 'unpack');
 });
 
 test('an exe with no path.txt is unpacked again, because electron reads path.txt to start', () => {
-  const d = disk({ 'E/dist/electron.exe': '' });
-  assert.strictEqual(decide({ dir: DIR, platform: 'win32', env: {}, ...d }).action, 'unpack');
+  const { 'E/path.txt': _, ...files } = COMPLETE;
+  assert.strictEqual(on(files), 'unpack');
 });
 
 test('a path.txt that names another exe is unpacked again', () => {
-  const d = disk({ 'E/dist/electron.exe': '', 'E/path.txt': 'Electron.app/Contents/MacOS/Electron' });
-  assert.strictEqual(decide({ dir: DIR, platform: 'win32', env: {}, ...d }).action, 'unpack');
+  assert.strictEqual(on({ ...COMPLETE, 'E/path.txt': 'Electron.app/Contents/MacOS/Electron' }), 'unpack');
+});
+
+test('Dexter 4: a path.txt with a line ending is unpacked again, because electron\'s index.js joins it untrimmed', () => {
+  assert.strictEqual(on({ ...COMPLETE, 'E/path.txt': 'electron.exe\r\n' }), 'unpack');
+  assert.strictEqual(on({ ...COMPLETE, 'E/path.txt': 'electron.exe\n' }), 'unpack');
+  assert.strictEqual(on({ ...COMPLETE, 'E/path.txt': ' electron.exe' }), 'unpack');
+});
+
+test('Dexter 5: an exe and a right path.txt but no dist/version (a half-unpacked dist) is unpacked', () => {
+  const { 'E/dist/version': _, ...files } = COMPLETE;
+  assert.strictEqual(on(files), 'unpack');
+});
+
+test('Dexter 5: a dist/version of another electron version is unpacked', () => {
+  assert.strictEqual(on({ ...COMPLETE, 'E/dist/version': '33.4.10' }), 'unpack');
+  assert.strictEqual(on({ ...COMPLETE, 'E/dist/version': VERSION + '\n' }), 'unpack');
 });
 
 test('path.txt named right but no exe on disk is unpacked', () => {
-  const d = disk({ 'E/path.txt': 'electron.exe' });
-  assert.strictEqual(decide({ dir: DIR, platform: 'win32', env: {}, ...d }).action, 'unpack');
+  const { 'E/dist/electron.exe': _, ...files } = COMPLETE;
+  assert.strictEqual(on(files), 'unpack');
 });
 
 test('the user asked electron to skip its binary: nothing is done', () => {
-  const d = disk({});
-  assert.strictEqual(decide({ dir: DIR, platform: 'win32', env: { ELECTRON_SKIP_BINARY_DOWNLOAD: '1' }, ...d }).action, 'skip');
-  assert.strictEqual(decide({ dir: DIR, platform: 'win32', env: { ELECTRON_OVERRIDE_DIST_PATH: 'X' }, ...d }).action, 'skip');
+  assert.strictEqual(on({}, { env: { ELECTRON_SKIP_BINARY_DOWNLOAD: '1' } }), 'skip');
+  assert.strictEqual(on({}, { env: { ELECTRON_OVERRIDE_DIST_PATH: 'X' } }), 'skip');
 });
 
 test('an empty skip variable does not count as set', () => {
-  const d = disk({});
-  assert.strictEqual(decide({ dir: DIR, platform: 'win32', env: { ELECTRON_SKIP_BINARY_DOWNLOAD: '' }, ...d }).action, 'unpack');
+  assert.strictEqual(on({}, { env: { ELECTRON_SKIP_BINARY_DOWNLOAD: '' } }), 'unpack');
 });
 
 test('other platforms are left to electron itself', () => {
-  assert.strictEqual(decide({ dir: DIR, platform: 'linux', env: {}, ...disk({}) }).action, 'skip');
+  assert.strictEqual(on({}, { platform: 'linux' }), 'skip');
 });
 
 test('no electron package installed (a production-only install): nothing is done', () => {
-  assert.strictEqual(decide({ dir: null, platform: 'win32', env: {}, ...disk({}) }).action, 'skip');
+  assert.strictEqual(on({}, { dir: null }), 'skip');
 });

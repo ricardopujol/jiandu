@@ -4,8 +4,8 @@
  *
  * On Node 26 (seen with Electron 33's install.js) the extract step stops after one entry and still exits 0:
  * node_modules/electron/dist holds only LICENSES.chromium.html, and `npm start` then fails with "Electron failed
- * to install correctly". BACKLOG #238. This script checks for dist/electron.exe and path.txt and, when either is
- * missing, unpacks the zip electron already downloaded (its cache, via @electron/get; downloaded again only if the
+ * to install correctly". BACKLOG #238. This script checks the install the way electron itself does (path.txt, dist/version,
+ * dist/electron.exe; see decide) and, when it is not complete, unpacks the zip electron already downloaded (its cache, via @electron/get; downloaded again only if the
  * cache is empty) with Windows' own tar.exe, then writes path.txt the way electron's install.js does.
  *
  * Windows only (the app is Windows only). Honours ELECTRON_SKIP_BINARY_DOWNLOAD and ELECTRON_OVERRIDE_DIST_PATH.
@@ -17,14 +17,21 @@ const { spawnSync } = require('child_process');
 
 const EXE = 'electron.exe';
 
-/** What to do, from the disk and the environment alone. Pure apart from the two disk functions it is given. */
-function decide({ dir, platform, env, exists, read }) {
+/**
+ * What to do, from the disk and the environment alone. Pure apart from the two disk functions it is given.
+ * `version` is electron's package version. The check is electron's own, never more lenient: index.js joins path.txt to dist
+ * UNTRIMMED (so "electron.exe\r\n" names no file), and install.js's isInstalled() wants dist/version, minus a leading "v",
+ * to equal the package version (so a dist that holds the exe but not the rest of the zip is not complete).
+ */
+function decide({ dir, version, platform, env, exists, read }) {
   if (platform !== 'win32' || !dir) return { action: 'skip' };
   if (env.ELECTRON_SKIP_BINARY_DOWNLOAD || env.ELECTRON_OVERRIDE_DIST_PATH) return { action: 'skip' };
-  let named = null;
-  try { named = String(read(path.join(dir, 'path.txt'))).trim(); } catch { named = null; }
-  if (named === EXE && exists(path.join(dir, 'dist', EXE))) return { action: 'ok' };
-  return { action: 'unpack' };
+  const text = (p) => { try { return String(read(p)); } catch { return null; } };
+  const named = text(path.join(dir, 'path.txt'));
+  const distVersion = text(path.join(dir, 'dist', 'version'));
+  const complete = named === EXE && distVersion !== null && distVersion.replace(/^v/, '') === version
+    && exists(path.join(dir, 'dist', EXE));
+  return { action: complete ? 'ok' : 'unpack' };
 }
 
 function electronDir() {
@@ -34,10 +41,10 @@ function electronDir() {
 async function main() {
   const dir = electronDir();
   const env = process.env;
-  const { action } = decide({ dir, platform: process.platform, env, exists: fs.existsSync, read: (p) => fs.readFileSync(p, 'utf8') });
+  const version = dir ? require(path.join(dir, 'package.json')).version : null;
+  const { action } = decide({ dir, version, platform: process.platform, env, exists: fs.existsSync, read: (p) => fs.readFileSync(p, 'utf8') });
   if (action !== 'unpack') return 0;
 
-  const { version } = require(path.join(dir, 'package.json'));
   const { downloadArtifact } = require(require.resolve('@electron/get', { paths: [dir] }));
   // The same request electron's install.js makes, so the zip it already cached is the one returned.
   const remoteChecksums = env.electron_use_remote_checksums ?? env.npm_config_electron_use_remote_checksums;
