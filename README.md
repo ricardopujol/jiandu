@@ -95,7 +95,8 @@ node bin/claude-custom.js C:\path\to\your\project
   panel stay off.
 - `node bin/claude-custom.js` with no folder opens the folder you are standing in. `--home` opens Jiandu Home,
   and `--help` lists the rest. Run `npm link` once to get a `claude-custom` command.
-- `npm start` opens Jiandu on its own folder, because npm runs scripts from the package root.
+- `npm start` opens the folder named by `CLAUDE_CUSTOM_CWD`; without it, the clone itself (npm runs scripts
+  from the package root). See Configuration.
 
 Jiandu keeps its runtime state in `.harness\` inside the clone (gitignored) and Electron's data in
 `%APPDATA%\claude-custom`.
@@ -104,10 +105,10 @@ Jiandu keeps its runtime state in `.harness\` inside the clone (gitignored) and 
 
 Jiandu reads a few environment variables. Which ones reach it depends on how you start it:
 
-- **The launcher** (`node bin/claude-custom.js`) starts Jiandu with a clean environment. Of these variables,
-  only `CLAUDE_CUSTOM_SHELL` gets through; it drops every other `CLAUDE_CUSTOM_*` variable.
+- **The launcher** (`node bin/claude-custom.js`) passes your environment on, except that it drops every
+  `CLAUDE_CUSTOM_*` variable but `CLAUDE_CUSTOM_SHELL`, and drops `ELECTRON_RUN_AS_NODE`.
 - **`npm start`** (from the clone) passes the whole environment. It opens the folder named by
-  `CLAUDE_CUSTOM_CWD`, else the clone itself:
+  `CLAUDE_CUSTOM_CWD`; without it, the clone itself:
 
   ```powershell
   $env:CLAUDE_CUSTOM_CWD = 'C:\path\to\your\project'
@@ -115,18 +116,23 @@ Jiandu reads a few environment variables. Which ones reach it depends on how you
   npm start
   ```
 
+  Run it from a plain PowerShell window. A terminal inside Claude Code sets `ELECTRON_RUN_AS_NODE`, which
+  makes Electron start as plain Node; there, clear it first with `Remove-Item Env:ELECTRON_RUN_AS_NODE`.
+
 The variables apply to the Jiandu process they start and to every session it opens. A launch handed to a
-Jiandu that is already running uses that Jiandu's environment, not the launch's.
+Jiandu that is already running uses that Jiandu's environment, not the launch's. A session still running from
+an earlier launch keeps its old environment, because Jiandu attaches to it again instead of starting a new
+one: close its window and stop it first with `node bin/claude-custom.js C:\path\to\your\project --stop`.
 
 | Variable | Reaches Jiandu through | Effect |
 |---|---|---|
 | `CLAUDE_CUSTOM_SHELL` | the launcher and `npm start` | The program a shell tab runs (for example `pwsh -NoLogo`). By default PowerShell 7, else Windows PowerShell. |
 | `CLAUDE_CUSTOM_CWD` | `npm start` | The folder to open. |
-| `CLAUDE_CUSTOM_BIN` | `npm start` | The `claude` binary to run. By default Jiandu looks for the npm install, then `~\.local\bin`, then PATH. With it set, the mod and Claude's panel are off unless `CLAUDE_CUSTOM_MOD` / `CLAUDE_CUSTOM_CANVAS_MCP` say `1`. |
+| `CLAUDE_CUSTOM_BIN` | `npm start` | The `claude` binary to run. By default Jiandu looks for the npm install, then `~\.local\bin`, then PATH. With it set, the mod and Claude's panel are off unless `CLAUDE_CUSTOM_MOD` / `CLAUDE_CUSTOM_CANVAS_MCP` say `1` (and the Style panel has not turned them off). |
 | `CLAUDE_CUSTOM_PORT` | `npm start` | A fixed port (the window is then single-tab). By default the port is derived from the worktree's path. |
 | `CLAUDE_CUSTOM_CONPTY` | `npm start` | `builtin` runs the pty on the OS's ConPTY instead of node-pty's bundled one. The bundled one is what lets the CLI's status protocol work. |
 | `CLAUDE_CUSTOM_HELPER` | `npm start` | The path of the hook helper, instead of `.harness\hook-helper.exe`. |
-| `CLAUDE_CUSTOM_MOD`, `CLAUDE_CUSTOM_CANVAS_MCP` | `npm start` | `0` / `off` turns off the mod or Claude's panel; `1` / `on` turns it on. Both are also checkboxes in the Style panel, which work however you start Jiandu. |
+| `CLAUDE_CUSTOM_MOD`, `CLAUDE_CUSTOM_CANVAS_MCP` | `npm start` | `0` / `off` turns off the mod or Claude's panel, whatever the Style panel says. `1` / `on` only lifts the off that `CLAUDE_CUSTOM_BIN` brings; it does not override the Style panel. Each is on only when none of the three (this variable, `CLAUDE_CUSTOM_BIN`, the Style panel checkbox) turns it off. |
 | `CLAUDE_CUSTOM_REGISTRY` | `npm start` | Another theme registry folder (see Themes). |
 
 **Themes.** `registry/projects.json` maps a project path to a theme in `registry/themes/`; `"*"` is the
