@@ -2,7 +2,25 @@
   "name": "claude-custom",
   "version": "0.0.1",
   "private": true,
-  "description": "A visually customizable display head for Claude Code",
+  "description": "Jiandu: a Windows desktop cockpit for Claude Code. It wraps the real claude CLI in a terminal window and adds panels for agents, resources, quota and the repo.",
+  "keywords": [
+    "claude-code",
+    "electron",
+    "xterm",
+    "terminal",
+    "windows"
+  ],
+  "homepage": "https://github.com/ricardopujol/jiandu#readme",
+  "bugs": {
+    "url": "https://github.com/ricardopujol/jiandu/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ricardopujol/jiandu.git"
+  },
+  "engines": {
+    "node": ">=22"
+  },
   "main": "app/main.js",
   "bin": {
     "claude-custom": "bin/claude-custom.js"
