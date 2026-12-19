@@ -6,7 +6,7 @@
  *   capture(wc, file)                 a page's PNG, retried while capturePage answers empty, checked on disk; returns its size
  *   stripFileFor(file)                <name>.png -> <name>.strip.png
  *   startVaultProbe({ value, secretsOf, readClipboard })   the vault probe, 2.5 s after the call
- *   homeProbeApi({ homeWindow, showHome })                   the Home probe's reach (verify/probe-home.js)
+ *   homeProbeApi({ homeWindow, showHome, metrics })          the Home probe's reach (verify/probe-home.js, verify/probe-home-memory.js)
  *
  * No Electron here: what it touches is handed in, so this loads under plain node.
  */
@@ -74,7 +74,7 @@ function startVaultProbe({ value, secretsOf, readClipboard }) {
 }
 
 // The Home probe's reach (only with the probe driver's port and token): the window's state, and a real click or typing in its page.
-function homeProbeApi({ homeWindow, showHome }) {
+function homeProbeApi({ homeWindow, showHome, metrics = () => [] }) {
   const page = async (js) => { const w = homeWindow.win(); return w ? w.webContents.executeJavaScript(js) : null; };
   return {
     async state() {
@@ -83,11 +83,28 @@ function homeProbeApi({ homeWindow, showHome }) {
         cls: c.className, state: (c.querySelector('.state') || {}).textContent || '',
         ask: (c.querySelector('.confirm .question') || {}).textContent || null, note: (c.querySelector('.card-note') || {}).textContent || null,
         form: !!c.querySelector('.lane-form'), section: (c.closest('[data-section]') || { dataset: {} }).dataset.section || null,
+        band: (() => { const b = c.querySelector('.band'); if (!b) return null; const s = getComputedStyle(b);
+          return { bg: s.backgroundColor, text: getComputedStyle(b.querySelector('.label')).color, accent: s.borderBottomColor,
+            height: b.getBoundingClientRect().height, pic: !!b.querySelector('canvas, img, video') }; })(),
+        pic: (() => { const l = c.querySelector('.card-pic'); if (!l || getComputedStyle(l).display === 'none') return null;
+          const cv = l.querySelector('canvas.still'); const r = l.getBoundingClientRect(); const cr = c.getBoundingClientRect();
+          return { shown: !!cv && cv.getAttribute('data-painted') === '1', decodes: cv ? Number(cv.getAttribute('data-decodes')) : null,
+            loadstarts: cv ? Number(cv.getAttribute('data-loadstarts')) : null, veil: getComputedStyle(l, '::after').opacity,
+            veilColour: getComputedStyle(l, '::after').backgroundColor,
+            status: Object.fromEntries(['ok', 'accent', 'bad'].map((k) => [k, getComputedStyle(c).getPropertyValue('--card-' + k).trim()])),
+            height: r.height, fits: Math.abs(r.width - c.clientWidth) < 1.5 && Math.abs(r.height - c.clientHeight) < 1.5,
+            clicks: getComputedStyle(l).pointerEvents }; })(),
+        body: (() => { const b = c.querySelector('.actions button, .lane-form button'); const s = b ? getComputedStyle(b) : null;
+          return { root: getComputedStyle(c.querySelector('.root')).color, state: getComputedStyle(c.querySelector('.state')).color,
+            button: s ? { bg: s.backgroundColor, color: s.color, border: s.borderTopColor } : null }; })(),
         cleanup: [...c.querySelectorAll('.cleanup-line, .spike-question')].map((n) => n.textContent) })),
         heads: [...document.querySelectorAll('[data-section]:not([hidden]) .section-head')].map((h) => h.textContent),
         summary: document.getElementById('summary').textContent,
         empty: (document.querySelector('.empty') || {}).textContent || null, notice: document.getElementById('notice').textContent,
-        filter: document.getElementById('filter').value, url: location.href, homeDisplay: typeof window.homeDisplay })`) : null;
+        filter: document.getElementById('filter').value, url: location.href, homeDisplay: typeof window.homeDisplay,
+        media: document.querySelectorAll('img, video').length,
+        stillBytes: Number(document.getElementById('cards').getAttribute('data-still-bytes')) || 0,
+        canvasBytes: [...document.querySelectorAll('canvas.still')].reduce((n, cv) => n + cv.width * cv.height * 4, 0) })`) : null;
       return { open: homeWindow.isOpen(), visible: homeWindow.isVisible(), focused: !!w && w.isFocused(), bounds: w ? w.getBounds() : null, dom };
     },
     // a real click on the card's button (`act` is its data-act), as a person would make it
@@ -134,6 +151,48 @@ function homeProbeApi({ homeWindow, showHome }) {
     },
     // Home's own close, as its close button makes it (H5: with no window left, Jiandu quits)
     async close() { const w = homeWindow.win(); if (!w) return { ok: false, error: 'Home is not open' }; w.close(); return { ok: true }; },
+    // PR #289 Miguel G1 (D3 review): keyboard focus on a card's button (focusVisible: as Tab gives it), and the ring it shows. The
+    // probe's window sits off the desktop and is never brought to the front (that would take the person's keyboard), so the page is
+    // told it has focus through DevTools' focus emulation, and that is let go after.
+    async focus(key, act) {
+      const w = homeWindow.win();
+      if (!w) return { ok: false, error: 'no such button' };
+      const dbg = w.webContents.debugger;
+      const mine = !dbg.isAttached();
+      if (mine) dbg.attach('1.3');
+      let r = null;
+      try {
+        await dbg.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
+        r = await this.focusIn(key, act);
+      } finally {
+        try { await dbg.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: false }); } catch { /* the page is gone */ }
+        if (mine) { try { dbg.detach(); } catch { /* already detached */ } }
+      }
+      return r;
+    },
+    async focusIn(key, act) {
+      const r = await page(`(() => { const c = [...document.querySelectorAll('.card')].find((x) => x.dataset.key === ${JSON.stringify(key)});
+        const b = c && c.querySelector('[data-act=' + JSON.stringify(${JSON.stringify(act)}) + ']'); if (!b) return null;
+        b.focus({ focusVisible: true }); const s = getComputedStyle(b);
+        return { ok: true, visible: b.matches(':focus-visible'), outline: s.outlineWidth + ' ' + s.outlineStyle + ' ' + s.outlineColor }; })()`);
+      return r && r.ok === true ? r : { ok: false, error: 'no such button' };
+    },
+    // PR #289 Miguel Y1: Home's memory, from the app metrics (KB): its renderer, and the GPU process where video decoders live
+    async memory() {
+      const w = homeWindow.win();
+      if (!w) return { ok: false, error: 'Home is not open' };
+      const pid = w.webContents.getOSProcessId();
+      const all = metrics() || [];
+      const kb = (m) => (m ? { pid: m.pid, workingSetKB: m.memory.workingSetSize, privateKB: m.memory.privateBytes } : null);
+      return { ok: true, home: kb(all.find((m) => m.pid === pid)), gpu: kb(all.find((m) => m.type === 'GPU')) };
+    },
+    // 2026-12-19 D1, D2: a picture of Home's page for a live look (capture: retried while empty, checked on disk)
+    async shot(file) {
+      if (typeof file !== 'string' || !/\.png$/i.test(file)) return { ok: false, error: 'homeShot needs a .png file' };
+      const w = homeWindow.win();
+      if (!w) return { ok: false, error: 'Home is not open' };
+      return { ok: true, file, bytes: await capture(w.webContents, file) };
+    },
   };
 }
 

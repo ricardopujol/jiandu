@@ -5,9 +5,12 @@
  */
 const test = require('node:test');
 const assert = require('node:assert');
+const fs = require('fs');
+const path = require('path');
 const { mainOnly } = require('./main-source');
 
 const MAIN = mainOnly({ strip: true });
+const HOST = fs.readFileSync(path.join(__dirname, '..', 'host', 'host.js'), 'utf8');
 const body = (head) => {
   const at = MAIN.indexOf(head);
   assert.ok(at !== -1, `main has ${head}`);
@@ -90,4 +93,17 @@ test('H-PR3 (PR #265 Miguel Y1): the Stop and New lane effects are app/home-acti
 
 test('Home\'s close follows the project window\'s rule (H5): it hides only with minimise-on-close, a tray, and no quit under way', () => {
   assert.match(MAIN, /hidesOnClose: \(\) => hidesOnClose\(\{ settings: readTraySettings\(uiStore\), trayExists: !!trayController && trayController\.state\(\)\.exists, quitting \}\),/);
+});
+
+// 2026-12-19 D1, D2: each card in its project's colours (app/home-look.js), its behaviour in test/home-look.test.js. PR #289: the looks
+// are read in a worker (Dexter 5), over the one registry folder the hosts read (Miguel S2), and not cleared on a sessions change (S7).
+test('each Home card gets its project\'s look: read off main, over the hosts\' registry, a landed look asks Home for a sync', () => {
+  assert.match(MAIN, /const \{ REGISTRY_DIR \} = require\('\.\.\/host\/registry-dir'\);/);
+  assert.doesNotMatch(MAIN, /path\.join\(__dirname, '\.\.', 'registry'\)/, 'no second copy of the registry folder');
+  assert.match(HOST, /const \{ REGISTRY_DIR \} = require\('\.\/registry-dir'\);/);
+  assert.doesNotMatch(HOST, /const REGISTRY_DIR = /);
+  assert.match(MAIN, /const homeLooks = createHomeLooks\(\{\s*readMany: \(items, opts\) => readLooksOffThread\(items, \{ \.\.\.opts, registryDir: REGISTRY_DIR \}\),\s*onChange: \(\) => \{ if \(homeWindow\.isOpen\(\)\) homeController\.syncSoon\(\); \},\s*\}\);/);
+  assert.match(MAIN, /lookOf: \(card\) => homeLooks\.of\(card\.key, card\.root\),/);
+  assert.doesNotMatch(MAIN, /homeLooks\.clear/, 'a sessions change does not drop the looks');
+  assert.doesNotMatch(MAIN, /cardLook\(/, 'main never reads a look itself');
 });

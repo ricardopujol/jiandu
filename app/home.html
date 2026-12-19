@@ -3,8 +3,11 @@
 <head>
   <meta charset="utf-8" />
   <title>Jiandu Home</title>
-  <!-- Jiandu Home (documentation/DESIGN_PROJECT_HUB.md). No inline script, no network: the cards come from main over the preload. -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'" />
+  <!-- Jiandu Home (documentation/DESIGN_PROJECT_HUB.md). No inline script, no network: the cards come from main over the preload.
+       img-src and media-src 'self': a card's body shows a still of its project's own picture or video (2026-12-19 D3), decoded once
+       off the page from the file:/// URL the project window loads (on a file: page 'self' matches file:/// URLs: app/renderer.html). No data:,
+       blob: or web source. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; media-src 'self'" />
   <style>
     /* The strip's look tokens (app/tab-strip.html), so Home reads as the same app. */
     :root {
@@ -37,6 +40,32 @@
       flex-direction: column; gap: 6px; min-width: 0; }
     /* H7: a card that needs you does not move; its orange border shows it. */
     .card.needs { border-color: var(--accent); }
+    /* 2026-12-19 D1: a band across the card's head in its project's colours (inline --band-*, only #rrggbb: app/home-display.js):
+       the app colour, the name in the text colour, a 3 px line in the accent colour. Missing ones are Home's own. Below it nothing
+       changes; "needs you" keeps Home's amber border. About 35 px tall: 8 px padding and the name (one rule to make it taller). */
+    .card .band { position: relative; overflow: hidden; margin: -10px -12px 0; padding: 8px 12px; border-radius: 5px 5px 0 0;
+      background: var(--band-bg, var(--bg)); color: var(--band-text, var(--text)); border-bottom: 3px solid var(--band-accent, var(--border)); }
+    /* D3 (replaces D2's picture part): the project's own picture, or one still frame of its video, fills the card's BODY under its
+       veil as the project window paints it (app/renderer.html #bg::after: a quarter of the app colour in black, white for a light
+       look, at the look's darkness). The layer sits behind the body, takes no click, and fits any card height (cover); the opaque
+       band covers its top. Inline --card-* (app/home-display.js cardPic). A still that could not be made: the card loses has-pic. */
+    .card.has-pic { position: relative; color: var(--card-text, var(--text)); }
+    .card .card-pic { position: absolute; inset: 0; z-index: 0; overflow: hidden; border-radius: 5px; pointer-events: none; }
+    .card:not(.has-pic) .card-pic { display: none; }
+    .card .card-pic .still { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+    .card .card-pic::after { content: ''; position: absolute; inset: 0; background: color-mix(in srgb, var(--card-bg, var(--bg)) 25%, #000); opacity: var(--card-dark, 0.5); }
+    .card.pic-light .card-pic::after { background: color-mix(in srgb, var(--card-bg, var(--bg)) 25%, #fff); }
+    .card.has-pic > :not(.card-pic) { position: relative; z-index: 1; }
+    /* Q7 (Claude's reading, for Ricardo to check): on a picture the words take the project's text colour, the quiet ones a dim mix,
+       and the buttons and lane chips a background of the app colour that reads on the veil. "needs you" keeps Home's amber. */
+    .card.has-pic .root, .card.has-pic .used, .card.has-pic .card-note { color: color-mix(in srgb, var(--card-text, var(--text)) 70%, transparent); }
+    .card.has-pic button { background: color-mix(in srgb, var(--card-bg, var(--bg)) 60%, transparent); color: var(--card-text, var(--text));
+      border-color: color-mix(in srgb, var(--card-text, var(--text)) 35%, transparent); }
+    .card.has-pic button:hover { border-color: var(--accent); }
+    .card.has-pic .lane.needs { border-color: var(--card-accent, var(--accent)); color: var(--card-accent, var(--accent)); }
+    .card.has-pic button.danger { border-color: var(--card-bad, var(--bad)); color: var(--card-bad, var(--bad)); }
+    /* Miguel G1: keyboard focus on a picture card: its own clear ring, in the project's text colour */
+    .card.has-pic button:focus-visible { outline: 2px solid var(--card-text, var(--text)); outline-offset: 1px; }
     .card .head { display: flex; align-items: center; gap: 6px; }
     .card .label { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .card.pinned .pin-mark::before { content: '\1F4CC'; font-size: 11px; color: var(--pin); }
@@ -62,6 +91,10 @@
     .cleanup { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
     .cleanup-line.removed { color: var(--ok); }
     .cleanup-line.blocked { color: var(--accent); }
+    /* Miguel Y2: on a picture card the status colours read on its veil (4.5:1 at least): --card-ok/accent/bad, derived from Home's own
+       by app/home-display.js cardPic. The card's "needs you" border keeps Home's amber. */
+    .card.has-pic.open .state, .card.has-pic .cleanup-line.removed { color: var(--card-ok, var(--ok)); }
+    .card.has-pic.needs .state, .card.has-pic .confirm .question, .card.has-pic .cleanup-line.blocked { color: var(--card-accent, var(--accent)); }
     .spike { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
     .spike-question { flex: 1 1 100%; }
     .empty { color: var(--dim); padding: 40px 0; text-align: center; grid-column: 1 / -1; }

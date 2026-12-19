@@ -4,13 +4,14 @@
  * nothing: main's app/home-controller.js builds the cards, filters them, and validates every ask. This file draws what it is pushed and
  * says what was clicked.
  *
- *   cardsHtml(payload, ui) the cards (or the empty-state line), every string escaped: a folder may be named anything. `ui` is the
+ *   cardsHtml(payload, ui) the cards (or the empty-state line), every string escaped: a folder may be named anything. Each card's
+ *                          head is a band in its project's colours, its body the project's still picture (`look`, 2026-12-19 D1, D3). `ui` is the
  *                          page's own state (H-PR3): the card asking "Stop 2 sessions in viral? Stop / Cancel" (H8, no popup), the
  *                          open New lane form (a type prefix and a name), and each card's last note ("Stopped 2 sessions.")
  *   summaryText(summary)   "2 open · 1 needs you"
  *   usedText(t, now)       "used 5 min ago", '' for no time (never "0")
  *   clickTarget(el)        { action, key, lane? } for a card's button or lane, else null
- *   start(document, home)  wires the page to the preload's bridge (window.home: onModel, act)
+ *   start(document, home)  wires the page to the preload's bridge (window.home: onModel, act); paints each band's still (loadStill)
  *
  * WRAPPED IN AN IIFE, and that is not style: a page loads its scripts as plain <script> tags sharing ONE global scope (CLAUDE.md, the
  * first trap). One name leaves it: `homeDisplay`.
@@ -112,6 +113,156 @@ function cleanupHtml(c) {
   return all.length === 0 ? '' : `<div class="cleanup">${all.join('')}</div>`;
 }
 
+// 2026-12-19 D1: the band across the card's head, in its project's colours (main's `look`: app/home-look.js); D3 (replacing D2's
+// picture part): the band is the plain app colour, and the project's picture fills the card's BODY under its veil. A colour is drawn
+// inline only when it is #rrggbb; anything else leaves Home's own (home.html's fallbacks). The picture is a file:/// URL of a known
+// kind or nothing, and the card never holds it: it holds a canvas (data-still names the still) in a layer behind the body, which
+// start() paints from ONE still frame that loadStill made off the DOM (PR #289 Dexter 1 and 2, Miguel Y1 and Y2). So a video never
+// plays, a GIF, WebP or SVG never animates, and no media element is ever moved through the template's document (which made Chromium
+// load a kept video again). The still keeps the whole frame; CSS (object-fit: cover) fits it to the body at any height, so a body that
+// grows (a form, cleanup lines) needs no new still.
+const HEX = /^#[0-9a-f]{6}$/i;
+const hexOf = (v) => (typeof v === 'string' && HEX.test(v) ? v.toLowerCase() : null);
+const STILL_AT = 0.1;                // the video's still frame, in seconds (a first frame is often black)
+// The still is what a card body needs, not more (PR #289 Miguel Y1, G2): a body is about 330 x 160 CSS px (taller with a form), so
+// the source is cropped to fill STILL_W x STILL_H (cover, centred) and never enlarged: at most 400 x 250 x 4 bytes = 400 KB a still.
+const STILL_W = 400;
+const STILL_H = 250;
+const STILL_FALLBACK = [STILL_W, STILL_H];   // a picture with no size of its own (an SVG with only a viewBox)
+const STILL_WAIT_MS = 15000;         // a still that does not come in this long is none
+// A shown card's still is never dropped (Miguel Y1: Home shows 50 recents, plus the open and pinned ones). Stills whose card is not
+// shown are kept up to STILL_SPARE_BYTES (about 40 stills at 400 KB), so a filter clear repaints them; past it the oldest go first.
+// Each shown picture card also holds its own painted canvas, the same size as its still.
+const STILL_SPARE_BYTES = 16 * 1024 * 1024;
+const MAX_KEY = 2048;
+const MAX_DARKNESS = 0.95;           // host/look.js MAX_DARKNESS: the veil is never fully opaque (test/home-display-band.test.js pins it)
+const isDarkness = (d) => typeof d === 'number' && Number.isFinite(d) && d >= 0 && d <= MAX_DARKNESS;
+const lookOfCard = (c) => (c.look && typeof c.look === 'object' && !Array.isArray(c.look) ? c.look : {});
+
+// { kind, url, key } or null. `key` names the still: main's path + mtime + size, so a changed file is a new still; else the URL.
+function cardPicture(look) {
+  const p = look.picture;
+  if (!p || typeof p !== 'object' || (p.kind !== 'image' && p.kind !== 'video') || typeof p.url !== 'string' || !/^file:\/\/\//.test(p.url)) return null;
+  const key = typeof p.key === 'string' && p.key !== '' && p.key.length <= MAX_KEY ? p.key : p.url;
+  return { kind: p.kind, url: p.url, key };
+}
+
+// Where a sw x sh source goes into its still: the centred part of it (sx, sy, sw, sh) that fills a STILL_W x STILL_H box at the same
+// scale (cover), and the still's size (w, h). A source smaller than the box is taken whole, never enlarged.
+function stillBox(sw, sh) {
+  const scale = Math.min(1, Math.max(STILL_W / sw, STILL_H / sh));
+  const w = Math.max(1, Math.round(Math.min(STILL_W, sw * scale)));
+  const h = Math.max(1, Math.round(Math.min(STILL_H, sh * scale)));
+  const cw = Math.min(sw, w / scale);
+  const ch = Math.min(sh, h / scale);
+  return { sx: (sw - cw) / 2, sy: (sh - ch) / 2, sw: cw, sh: ch, w, h };
+}
+
+// ONE still of a picture or a video, made off the DOM: an <img> or a muted <video> that is never attached, its stillBox part drawn
+// into a canvas of the still's size, then the media let go (src removed; a video's load() with no src frees its decoder) and every listener
+// removed. Resolves the canvas, or null on an error, a missing 2D context, or no answer in `timeoutMs`. A video is drawn once its seek
+// to STILL_AT lands; a picture at its load, so an animated one gives its first frame. `onLoadStart` counts a video's loadstart events.
+function loadStill(doc, pic, { onLoadStart = () => {}, timeoutMs = STILL_WAIT_MS } = {}) {
+  return new Promise((resolve) => {
+    const video = pic.kind === 'video';
+    const m = doc.createElement(video ? 'video' : 'img');
+    const on = [];
+    const listen = (type, fn) => { m.addEventListener(type, fn); on.push([type, fn]); };
+    let done = false;
+    let timer = null;
+    const finish = (draw) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      let still = null;
+      if (draw) {
+        const w = video ? m.videoWidth : m.naturalWidth || STILL_FALLBACK[0];
+        const h = video ? m.videoHeight : m.naturalHeight || STILL_FALLBACK[1];
+        if (w > 0 && h > 0) {
+          const box = stillBox(w, h);
+          const canvas = doc.createElement('canvas');
+          canvas.width = box.w;
+          canvas.height = box.h;
+          let ctx = null;
+          try { ctx = canvas.getContext('2d'); } catch { ctx = null; }
+          if (ctx) {
+            try { ctx.drawImage(m, box.sx, box.sy, box.sw, box.sh, 0, 0, box.w, box.h); still = canvas; } catch { still = null; }
+          }
+        }
+      }
+      for (const [type, fn] of on) m.removeEventListener(type, fn);
+      m.removeAttribute('src');
+      if (video) { try { m.load(); } catch { /* let go all the same */ } }
+      resolve(still);
+    };
+    timer = setTimeout(() => finish(false), timeoutMs);
+    listen('error', () => finish(false));
+    if (video) {
+      m.muted = true;
+      m.setAttribute('preload', 'auto');
+      listen('loadstart', () => onLoadStart());
+      listen('loadeddata', () => { m.currentTime = STILL_AT; });
+      listen('seeked', () => finish(true));
+    } else {
+      listen('load', () => finish(true));
+    }
+    m.src = pic.url;
+  });
+}
+
+function bandHtml(c) {
+  const look = lookOfCard(c);
+  const vars = [['--band-bg', hexOf(look.bg)], ['--band-text', hexOf(look.text)], ['--band-accent', hexOf(look.accent)]]
+    .filter(([, v]) => v !== null).map(([k, v]) => `${k}:${v}`);
+  return `<div class="band"${vars.length ? ` style="${vars.join(';')}"` : ''}>`
+    + `<div class="head"><span class="pin-mark" aria-hidden="true"></span><span class="label">${esc(c.label)}</span></div></div>`;
+}
+
+// Miguel Y2 (D3 review): a picture card's status colours (open, needs you, danger, the question, a cleanup line) must read on its
+// veil. HOME_STATUS is home.html's own palette (test/home-display-band.test.js pins the copy). Each is checked against the veil colour
+// (the app colour mixed a quarter into black, or into white for a light look: the worst case of the veil over the picture) and, if it
+// is under 4.5:1, pushed toward the project's text colour, then toward black or white, only as far as it needs.
+const HOME_STATUS = { ok: '#5fb07a', accent: '#d08c4a', bad: '#cc5f5f', bg: '#11131a' };
+const MIN_CONTRAST = 4.5;
+const rgbOf = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+const hexFrom = (rgb) => `#${rgb.map((c) => Math.round(Math.min(255, Math.max(0, c))).toString(16).padStart(2, '0')).join('')}`;
+const mixHex = (a, b, t) => { const x = rgbOf(a); const y = rgbOf(b); return hexFrom(x.map((c, i) => c + (y[i] - c) * t)); };
+const channel = (c) => { const v = c / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+const luminance = (h) => { const [r, g, b] = rgbOf(h).map(channel); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+function contrast(a, b) {
+  const [x, y] = [luminance(a), luminance(b)].sort((m, n) => n - m);
+  return (x + 0.05) / (y + 0.05);
+}
+const veilColour = (bg, light) => mixHex(bg, light ? '#ffffff' : '#000000', 0.75);
+function readableOn(veil, base, text) {
+  const extreme = contrast('#000000', veil) > contrast('#ffffff', veil) ? '#000000' : '#ffffff';
+  for (const [from, to] of [[base, text || extreme], [text || extreme, extreme]]) {
+    for (let i = 0; i <= 20; i++) {
+      const c = mixHex(from, to, i / 20);
+      if (contrast(c, veil) >= MIN_CONTRAST) return c;
+    }
+  }
+  return extreme;
+}
+
+// D3: a picture card's own part of the card element: its classes (has-pic; pic-light for a light look's white veil), its inline
+// body colours (--card-bg for the veil and the buttons, --card-text for the words: Q7, --card-dark the veil's strength), and the
+// still's layer, which goes right after the band. A card with no picture: nothing (Home's dark body: Q8).
+function cardPic(c) {
+  const look = lookOfCard(c);
+  const pic = cardPicture(look);
+  if (!pic) return { cls: '', style: '', layer: '' };
+  const vars = [['--card-bg', hexOf(look.bg)], ['--card-text', hexOf(look.text)]].filter(([, v]) => v !== null).map(([k, v]) => `${k}:${v}`);
+  if (isDarkness(look.darkness)) vars.push(`--card-dark:${look.darkness}`);
+  const veil = veilColour(hexOf(look.bg) || HOME_STATUS.bg, look.light === true);
+  for (const k of ['ok', 'accent', 'bad']) vars.push(`--card-${k}:${readableOn(veil, HOME_STATUS[k], hexOf(look.text))}`);
+  return {
+    cls: ` has-pic${look.light === true ? ' pic-light' : ''}`,
+    style: vars.length ? ` style="${vars.join(';')}"` : '',
+    layer: `<div class="card-pic" aria-hidden="true"><canvas class="still" data-still="${esc(pic.key)}"></canvas></div>`,
+  };
+}
+
 function cardHtml(c, now, ui) {
   const u = ui && typeof ui === 'object' ? ui : {};
   const needs = isCount(c.needs) && c.needs > 0;
@@ -120,8 +271,10 @@ function cardHtml(c, now, ui) {
     ? `<div class="lanes">${c.lanes.map((l) => `<button data-act="lane" data-lane="${esc(l.path)}" class="lane${l.needs === true ? ' needs' : ''}" title="${esc(l.path)}">${esc(l.label)}</button>`).join('')}</div>`
     : '';
   const used = usedText(c.lastUsed, now);
-  return `<div class="${cls}" data-key="${esc(c.key)}">`
-    + `<div class="head"><span class="pin-mark" aria-hidden="true"></span><span class="label">${esc(c.label)}</span></div>`
+  const pic = cardPic(c);
+  return `<div class="${cls}${pic.cls}" data-key="${esc(c.key)}"${pic.style}>`
+    + bandHtml(c)
+    + pic.layer
     + `<div class="root">${esc(c.root)}</div>`
     + `<div class="status"><span class="state">${esc(stateText(c))}</span>${used ? `<span class="used">${esc(used)}</span>` : ''}</div>`
     + lanes
@@ -182,7 +335,7 @@ function clickTarget(el) {
 // What a record edit says when main refused it (PR #263 Miguel Y3): "<name> was not removed: <main's reason>."
 const NOT_DONE = { 'remove': 'removed', 'pin': 'pinned', 'unpin': 'unpinned' };
 
-function start(doc, home) {
+function start(doc, home, { loadStill: makeStill = loadStill } = {}) {
   let last = null;
   let first = true;
   const cards = doc.getElementById('cards');
@@ -192,6 +345,65 @@ function start(doc, home) {
   // The page's own state, drawn into every render so a push never drops it: the card asking to stop (H8), the open New lane form
   // with what was typed, and each card's last note.
   const ui = { confirm: null, forms: {}, notes: {} };
+  // The stills, by key (PR #289 Dexter 1): each picture is decoded ONCE, then a push, a filter or a filter clear paints its canvas
+  // from here. `decodes` and `loadstarts` count per key for the probe (verify/probe-home.js reads them off each canvas).
+  const stills = new Map();          // key -> { done, still, bytes }, oldest use first
+  let shownKeys = new Set();         // the stills the cards on screen want: never dropped
+  const decodes = new Map();         // key -> stills made (1 is right; never dropped, so a reload would show)
+  const loadstarts = new Map();      // key -> a video's loadstart events
+  const bump = (map, key) => map.set(key, (map.get(key) || 0) + 1);
+  function want(pic) {
+    const had = stills.get(pic.key);
+    if (had) { stills.delete(pic.key); stills.set(pic.key, had); return; }   // its use is the newest
+    const entry = { done: false, still: null, bytes: 0 };
+    stills.set(pic.key, entry);
+    bump(decodes, pic.key);
+    Promise.resolve(makeStill(doc, pic, { onLoadStart: () => bump(loadstarts, pic.key) })).then((v) => v, () => null).then((still) => {
+      entry.done = true;
+      entry.still = still || null;
+      entry.bytes = entry.still ? entry.still.width * entry.still.height * 4 : 0;
+      paint();
+    });
+  }
+  // every canvas not painted yet whose still is done: drawn from the still at the still's own size (CSS cover fits it to the body),
+  // or, with none, its card left Home's dark body (no veil over nothing)
+  function paint() {
+    for (const cv of cards.querySelectorAll('.card-pic canvas.still:not([data-painted])')) {
+      const key = cv.getAttribute('data-still');
+      const entry = stills.get(key);
+      if (!entry || !entry.done) continue;
+      cv.setAttribute('data-decodes', String(decodes.get(key) || 0));
+      cv.setAttribute('data-loadstarts', String(loadstarts.get(key) || 0));
+      let ctx = null;
+      try { ctx = entry.still ? cv.getContext('2d') : null; } catch { ctx = null; }
+      if (ctx) {
+        cv.width = entry.still.width;
+        cv.height = entry.still.height;
+        try { ctx.drawImage(entry.still, 0, 0); } catch { /* left blank under the veil */ }
+        cv.setAttribute('data-painted', '1');
+      } else {
+        cv.setAttribute('data-painted', 'none');
+        const c = cv.closest('.card');
+        if (c) c.classList.remove('has-pic');
+      }
+    }
+    dropSpare();
+  }
+  // Miguel Y1: only stills no shown card wants are dropped, the oldest use first, past STILL_SPARE_BYTES. The kept bytes go on #cards
+  // (data-still-bytes) for the memory probe (verify/probe-home-memory.js).
+  function dropSpare() {
+    let spare = 0;
+    for (const [key, e] of stills) if (!shownKeys.has(key)) spare += e.bytes;
+    for (const [key, e] of [...stills]) {
+      if (spare <= STILL_SPARE_BYTES) break;
+      if (shownKeys.has(key) || !e.done) continue;
+      stills.delete(key);
+      spare -= e.bytes;
+    }
+    let total = 0;
+    for (const e of stills.values()) total += e.bytes;
+    cards.setAttribute('data-still-bytes', String(total));
+  }
   const shownCards = () => (last && Array.isArray(last.cards) && !(typeof last.empty === 'string' && last.empty) ? last.cards : []);
   const cardOf = (key) => shownCards().find((x) => x.key === key) || null;
   const offers = (key, action) => { const c = cardOf(key); return !!c && Array.isArray(c.actions) && c.actions.includes(action); };
@@ -210,6 +422,10 @@ function start(doc, home) {
   function render() {
     prune();
     const list = shownCards();
+    const pics = list.map((c) => cardPicture(lookOfCard(c))).filter((pic) => pic !== null);
+    shownKeys = new Set(pics.map((pic) => pic.key));
+    for (const pic of pics) want(pic);
+    dropSpare();
     if (list.length === 0) { cards.innerHTML = cardsHtml(last, ui); return; }
     if (!cards.querySelector('[data-section]')) cards.innerHTML = SECTIONS.map((s) => sectionShell(s, 0, '')).join('');
     const olds = new Map([...cards.querySelectorAll('.card')].map((n) => [n.getAttribute('data-key'), n]));
@@ -227,6 +443,7 @@ function start(doc, home) {
     });
     const keep = new Set(placed.flatMap((x) => x.wanted));
     for (const { grid } of placed) for (const n of [...grid.children]) if (!keep.has(n)) n.remove();
+    paint();
     if (focused && focused !== doc.activeElement && focused.isConnected && cards.contains(focused)) {
       focused.focus();
       if (caret) { try { focused.setSelectionRange(caret[0], caret[1], caret[2] || 'none'); } catch { /* not a text field */ } }
@@ -245,10 +462,13 @@ function start(doc, home) {
           const at = before ? old.querySelector(before) : null;
           if (a && b) a.replaceWith(b); else if (a) a.remove(); else if (b && at) at.before(b); else if (b) old.appendChild(b);
         };
+        swap('.band');
+        swap('.card-pic', '.root');           // D3: a fresh layer, painted from the kept still (never a new decode)
         swap('.status');
         swap('.cleanup', '.lane-form');
         swap('.card-note');
         old.className = fresh.className;
+        if (fresh.hasAttribute('style')) old.setAttribute('style', fresh.getAttribute('style')); else old.removeAttribute('style');
         return old;
       }
       return fresh;
@@ -392,7 +612,8 @@ function start(doc, home) {
   doc.getElementById('choose').addEventListener('click', () => home.act({ action: 'choose-folder' }));
 }
 
-const API = { cleanupHtml, cardsHtml, summaryText, usedText, stateText, clickTarget, start };
+const API = { cleanupHtml, cardsHtml, summaryText, usedText, stateText, clickTarget, start, hexOf, stillBox, loadStill, STILL_AT, STILL_W, STILL_H,
+  STILL_SPARE_BYTES, MAX_DARKNESS, HOME_STATUS };
 
 if (typeof module !== 'undefined' && module.exports) module.exports = API;
 else {
