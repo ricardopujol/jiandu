@@ -90,6 +90,8 @@ function homeProbeApi({ homeWindow, showHome, metrics = () => [] }) {
           const cv = l.querySelector('canvas.still'); const r = l.getBoundingClientRect(); const cr = c.getBoundingClientRect();
           return { shown: !!cv && cv.getAttribute('data-painted') === '1', decodes: cv ? Number(cv.getAttribute('data-decodes')) : null,
             loadstarts: cv ? Number(cv.getAttribute('data-loadstarts')) : null, veil: getComputedStyle(l, '::after').opacity,
+            veilColour: getComputedStyle(l, '::after').backgroundColor,
+            status: Object.fromEntries(['ok', 'accent', 'bad'].map((k) => [k, getComputedStyle(c).getPropertyValue('--card-' + k).trim()])),
             height: r.height, fits: Math.abs(r.width - c.clientWidth) < 1.5 && Math.abs(r.height - c.clientHeight) < 1.5,
             clicks: getComputedStyle(l).pointerEvents }; })(),
         body: (() => { const b = c.querySelector('.actions button, .lane-form button'); const s = b ? getComputedStyle(b) : null;
@@ -100,7 +102,9 @@ function homeProbeApi({ homeWindow, showHome, metrics = () => [] }) {
         summary: document.getElementById('summary').textContent,
         empty: (document.querySelector('.empty') || {}).textContent || null, notice: document.getElementById('notice').textContent,
         filter: document.getElementById('filter').value, url: location.href, homeDisplay: typeof window.homeDisplay,
-        media: document.querySelectorAll('img, video').length })`) : null;
+        media: document.querySelectorAll('img, video').length,
+        stillBytes: Number(document.getElementById('cards').getAttribute('data-still-bytes')) || 0,
+        canvasBytes: [...document.querySelectorAll('canvas.still')].reduce((n, cv) => n + cv.width * cv.height * 4, 0) })`) : null;
       return { open: homeWindow.isOpen(), visible: homeWindow.isVisible(), focused: !!w && w.isFocused(), bounds: w ? w.getBounds() : null, dom };
     },
     // a real click on the card's button (`act` is its data-act), as a person would make it
@@ -147,6 +151,32 @@ function homeProbeApi({ homeWindow, showHome, metrics = () => [] }) {
     },
     // Home's own close, as its close button makes it (H5: with no window left, Jiandu quits)
     async close() { const w = homeWindow.win(); if (!w) return { ok: false, error: 'Home is not open' }; w.close(); return { ok: true }; },
+    // PR #289 Miguel G1 (D3 review): keyboard focus on a card's button (focusVisible: as Tab gives it), and the ring it shows. The
+    // probe's window sits off the desktop and is never brought to the front (that would take the person's keyboard), so the page is
+    // told it has focus through DevTools' focus emulation, and that is let go after.
+    async focus(key, act) {
+      const w = homeWindow.win();
+      if (!w) return { ok: false, error: 'no such button' };
+      const dbg = w.webContents.debugger;
+      const mine = !dbg.isAttached();
+      if (mine) dbg.attach('1.3');
+      let r = null;
+      try {
+        await dbg.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
+        r = await this.focusIn(key, act);
+      } finally {
+        try { await dbg.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: false }); } catch { /* the page is gone */ }
+        if (mine) { try { dbg.detach(); } catch { /* already detached */ } }
+      }
+      return r;
+    },
+    async focusIn(key, act) {
+      const r = await page(`(() => { const c = [...document.querySelectorAll('.card')].find((x) => x.dataset.key === ${JSON.stringify(key)});
+        const b = c && c.querySelector('[data-act=' + JSON.stringify(${JSON.stringify(act)}) + ']'); if (!b) return null;
+        b.focus({ focusVisible: true }); const s = getComputedStyle(b);
+        return { ok: true, visible: b.matches(':focus-visible'), outline: s.outlineWidth + ' ' + s.outlineStyle + ' ' + s.outlineColor }; })()`);
+      return r && r.ok === true ? r : { ok: false, error: 'no such button' };
+    },
     // PR #289 Miguel Y1: Home's memory, from the app metrics (KB): its renderer, and the GPU process where video decoders live
     async memory() {
       const w = homeWindow.win();

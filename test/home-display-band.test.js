@@ -73,7 +73,8 @@ test('D3, a picture card: the band stays plain; the still is a canvas layer behi
     assert.strictEqual(band.querySelector('canvas'), null, 'no picture in the band');
     assert.ok(!band.classList.contains('has-pic'));
     assert.ok(c.classList.contains('has-pic'), picture.kind);
-    assert.strictEqual(c.getAttribute('style'), '--card-bg:#11360c;--card-text:#e8f0e0;--card-dark:0.6', 'the body\'s veil and words');
+    assert.match(c.getAttribute('style'), /^--card-bg:#11360c;--card-text:#e8f0e0;--card-dark:0\.6;--card-ok:#[0-9a-f]{6};--card-accent:#[0-9a-f]{6};--card-bad:#[0-9a-f]{6}$/,
+      'the body\'s veil, its words, and its status colours');
     const layer = c.querySelector(':scope > .card-pic');
     assert.ok(layer);
     assert.strictEqual(c.children[1], layer, 'right after the band, before the body\'s words');
@@ -121,7 +122,7 @@ test('a picture is drawn only from a file:/// URL of a known kind; a darkness ou
     assert.ok(doc.querySelector('.card-pic canvas.still'), 'the picture still shows');
   }
   const odd = one(card({ look: { bg: 'red', text: 5, darkness: 0.2, picture: { kind: 'image', url: 'file:///C:/a.png' } } }));
-  assert.strictEqual(odd.querySelector('.card').getAttribute('style'), '--card-dark:0.2', 'a colour that is not #rrggbb is not drawn');
+  assert.match(odd.querySelector('.card').getAttribute('style'), /^--card-dark:0\.2;--card-ok:/, 'a colour that is not #rrggbb is not drawn');
 });
 
 test('a picture key is escaped into its attribute', () => {
@@ -130,13 +131,19 @@ test('a picture key is escaped into its attribute', () => {
   assert.match(html, /data-still="k&quot;&gt;&lt;script&gt;x&lt;\/script&gt;"/);
 });
 
-test('stillSize: the whole frame, its shape kept, at most STILL_MAX on its long side, never enlarged (the body crops it: cover)', () => {
-  assert.deepStrictEqual(D.stillSize(1920, 1080), [640, 360]);
-  assert.deepStrictEqual(D.stillSize(1080, 1920), [360, 640]);
-  assert.deepStrictEqual(D.stillSize(300, 150), [300, 150]);
-  assert.deepStrictEqual(D.stillSize(100, 40000), [2, 640]);
-  assert.deepStrictEqual(D.stillSize(10, 40000), [1, 640], 'never 0 wide');
-  assert.strictEqual(D.STILL_MAX, 640);
+// PR #289 Miguel Y1 and G2 (D3 review): a still is sized to what a card body needs, not more: the body is about 330 x 160 CSS px, so
+// the still is the source cropped to fill STILL_W x STILL_H (cover, centred), never enlarged. At most 400 x 250 x 4 = 400 KB.
+test('stillBox: the source cropped (cover, centred) to fill STILL_W x STILL_H, never enlarged; at most 400 KB a still', () => {
+  assert.deepStrictEqual([D.STILL_W, D.STILL_H], [400, 250]);
+  assert.deepStrictEqual(D.stillBox(1920, 1080), { sx: 96, sy: 0, sw: 1728, sh: 1080, w: 400, h: 250 });
+  assert.deepStrictEqual(D.stillBox(1080, 1920), { sx: 0, sy: 622.5, sw: 1080, sh: 675, w: 400, h: 250 });
+  assert.deepStrictEqual(D.stillBox(4000, 4000), { sx: 0, sy: 750, sw: 4000, sh: 2500, w: 400, h: 250 });
+  assert.deepStrictEqual(D.stillBox(300, 150), { sx: 0, sy: 0, sw: 300, sh: 150, w: 300, h: 150 }, 'smaller than the box: whole, not enlarged');
+  assert.deepStrictEqual(D.stillBox(64, 36), { sx: 0, sy: 0, sw: 64, sh: 36, w: 64, h: 36 });
+  for (const [w, h] of [[1920, 1080], [1080, 1920], [100, 40000], [40000, 100], [1, 1]]) {
+    const b = D.stillBox(w, h);
+    assert.ok(b.w >= 1 && b.h >= 1 && b.w * b.h * 4 <= 400 * 1000, `${w}x${h}: ${b.w}x${b.h}`);
+  }
 });
 
 // A media element made off the DOM, that the test drives: its listeners, its src, its load() and its time are all seen
@@ -181,8 +188,8 @@ test('loadStill, a video: loaded off the DOM, seeked to STILL_AT, ONE whole fram
   v.fire('seeked');
   const still = await p;
   assert.strictEqual(still.tag, 'canvas');
-  assert.deepStrictEqual([still.width, still.height], [640, 360]);
-  assert.deepStrictEqual(doc.draws, [[v, 0, 0, 640, 360]]);
+  assert.deepStrictEqual([still.width, still.height], [400, 250]);
+  assert.deepStrictEqual(doc.draws, [[v, 96, 0, 1728, 1080, 0, 0, 400, 250]]);
   assert.strictEqual(starts, 1);
   assert.strictEqual(v.attrs.src, undefined, 'the src is removed');
   assert.strictEqual(v.loads, 1, 'load() with no src lets the decoder go');
@@ -199,7 +206,7 @@ test('loadStill, a picture (a GIF, WebP or SVG too): its first frame drawn once,
   img.fire('load');
   const still = await p;
   assert.deepStrictEqual([still.width, still.height], [300, 150]);
-  assert.deepStrictEqual(doc.draws, [[img, 0, 0, 300, 150]]);
+  assert.deepStrictEqual(doc.draws, [[img, 0, 0, 300, 150, 0, 0, 300, 150]]);
   assert.strictEqual(img.attrs.src, undefined);
   assert.strictEqual(img.listening(), 0);
 });
@@ -255,6 +262,9 @@ test('the page decodes each still once: three pushes and a filter clear reuse it
     assert.strictEqual(cv.getAttribute('data-painted'), '1');
     assert.deepStrictEqual([cv.width, cv.height], [640, 360], 'the canvas takes the still\'s own size; CSS cover fits it to the body');
   }
+  assert.strictEqual(doc.getElementById('cards').getAttribute('data-still-bytes'), String(2 * 640 * 360 * 4), 'the kept stills\' bytes, for the memory probe');
+  {
+  }
   assert.deepStrictEqual(p.paints.map(([cv, src]) => [cv.getAttribute('data-still'), src.master]), [[VID.key, VID.key], [other.key, other.key]]);
   for (let i = 0; i < 3; i++) { p.onModel(two({ state: i % 2 ? 'open' : 'closed' })); await tick(); }
   p.onModel(payload([card({ key: 'c:\\q', root: 'C:\\q', label: 'q', look: { ...LOOK, picture: other } })]));   // a filter hides one
@@ -290,7 +300,7 @@ test('the page: a card whose body grows (its New lane form opens) keeps its stil
   still = kept.querySelector('.card-pic canvas.still');
   assert.strictEqual(still.getAttribute('data-painted'), '1');
   assert.ok(kept.classList.contains('has-pic'));
-  assert.match(kept.getAttribute('style'), /--card-dark:0\.3$/, 'the kept card follows the push\'s veil');
+  assert.match(kept.getAttribute('style'), /--card-dark:0\.3;/, 'the kept card follows the push\'s veil');
   assert.deepStrictEqual(p.loads, [VID.key], 'one decode');
 });
 
@@ -309,18 +319,71 @@ test('the page: a still that cannot be made leaves the card Home\'s dark body (n
   assert.ok(!doc.querySelector('.card').classList.contains('has-pic'));
 });
 
-test('the page keeps at most MAX_STILLS stills; the oldest goes first', async () => {
+// Miguel Y1 (D3 review): a still whose card is shown is never dropped, however many cards are shown (Home shows 50 recents, plus the
+// open and pinned ones). Only stills whose card is not shown are dropped, the oldest first, past STILL_SPARE_BYTES.
+const manyCards = (n, from = 0) => Array.from({ length: n }, (_, i) => card({ key: `k${from + i}`, root: `C:\\p${from + i}`, label: `p${from + i}`,
+  look: { ...LOOK, picture: { kind: 'image', url: `file:///C:/p${from + i}.png`, key: `p${from + i}` } } }));
+
+test('the page never drops a shown card\'s still: 40 picture cards, two more pushes, still 40 decodes', async () => {
   const p = livePage();
-  const many = Array.from({ length: D.MAX_STILLS + 1 }, (_, i) => card({ key: `k${i}`, root: `C:\\p${i}`, label: `p${i}`,
-    look: { ...LOOK, picture: { kind: 'image', url: `file:///C:/p${i}.png`, key: `p${i}` } } }));
-  p.onModel(payload(many));
+  const forty = manyCards(40);
+  for (let i = 0; i < 3; i++) { p.onModel(payload(forty)); await tick(); }
+  assert.strictEqual(p.loads.length, 40);
+  assert.strictEqual(new Set(p.loads).size, 40);
+  for (const cv of p.dom.window.document.querySelectorAll('canvas.still')) assert.strictEqual(cv.getAttribute('data-painted'), '1');
+});
+
+test('the page drops only stills no shown card wants, the oldest first, past STILL_SPARE_BYTES', async () => {
+  const p = livePage();
+  const each = 640 * 360 * 4;                                    // the test's still
+  const keep = Math.floor(D.STILL_SPARE_BYTES / each);
+  const all = manyCards(keep + 6);
+  p.onModel(payload(all));
   await tick();
-  p.onModel(payload([many[0]]));
+  p.onModel(payload([all[all.length - 1]]));                    // every other card hidden
   await tick();
-  assert.strictEqual(p.loads.length, D.MAX_STILLS + 2, 'the first still was dropped, so it is made again');
-  p.onModel(payload([many[D.MAX_STILLS]]));
+  const bytes = Number(p.dom.window.document.getElementById('cards').getAttribute('data-still-bytes'));
+  assert.ok(bytes <= D.STILL_SPARE_BYTES + each, `kept ${bytes} bytes`);
+  p.onModel(payload(all));                                       // shown again
   await tick();
-  assert.strictEqual(p.loads.length, D.MAX_STILLS + 2, 'the newest is kept');
+  assert.strictEqual(p.loads.length, all.length + 5, 'the 5 oldest hidden stills were dropped and made again; the rest were kept');
+  assert.deepStrictEqual(p.loads.slice(all.length), ['p0', 'p1', 'p2', 'p3', 'p4']);
+});
+
+// Miguel Y2 (D3 review): on a picture card the status colours (open, needs you, danger, the question, a blocked cleanup line) read on
+// the card's veil, at least 4.5:1 against the veil colour (the app colour mixed a quarter into black, or into white for a light look):
+// Home's own colour, pushed toward the project's text colour (then black or white) only as far as it needs.
+const hexRgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+const lin = (c) => { const v = c / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+const lum = (h) => { const [r, g, b] = hexRgb(h).map(lin); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
+const veilOf = (bg, light) => `#${hexRgb(bg).map((c) => Math.round(c * 0.25 + (light ? 255 : 0) * 0.75).toString(16).padStart(2, '0')).join('')}`;
+const statusOf = (c) => Object.fromEntries(['ok', 'accent', 'bad'].map((k) => [k, new RegExp(`--card-${k}:(#[0-9a-f]{6})`).exec(c.getAttribute('style'))[1]]));
+
+test('Y2: a picture card\'s status colours read on its veil (4.5:1 at least): a light look gets darker ones, a dark look keeps Home\'s where they pass', () => {
+  const looks = [
+    { bg: '#f2efe6', text: '#2a2620', light: true },
+    { bg: '#ffffff', text: '#111111', light: true },
+    { bg: '#11360c', text: '#e8f0e0', light: false },
+    { bg: '#3a1020', text: '#f5e6ea', light: false },
+    { bg: '#7a7a7a', text: '#ffffff', light: false },
+    { bg: '#f2efe6', text: null, light: true },
+  ];
+  for (const l of looks) {
+    const c = one(card({ look: { ...l, accent: '#123456', darkness: 0.5, picture: IMG } })).querySelector('.card');
+    const veil = veilOf(l.bg, l.light);
+    for (const [k, v] of Object.entries(statusOf(c))) assert.ok(ratio(v, veil) >= 4.5, `${JSON.stringify(l)} ${k} ${v} on ${veil}: ${ratio(v, veil).toFixed(2)}`);
+  }
+  const dark = statusOf(one(card({ look: { ...LOOK, picture: IMG } })).querySelector('.card'));
+  assert.deepStrictEqual(dark, { ok: D.HOME_STATUS.ok, accent: D.HOME_STATUS.accent, bad: D.HOME_STATUS.bad }, 'already readable: Home\'s own');
+  const light = statusOf(one(card({ look: { ...looks[0], picture: IMG } })).querySelector('.card'));
+  assert.notStrictEqual(light.ok, D.HOME_STATUS.ok, 'on a light veil Home\'s green fails, so it is moved');
+  assert.strictEqual(one(card({ look: LOOK })).querySelector('.card').getAttribute('style'), null, 'no picture: no status colours (Q8)');
+});
+
+test('Y2: the page\'s copy of Home\'s status colours is home.html\'s own', () => {
+  const css = fs.readFileSync(path.join(__dirname, '..', 'app', 'home.html'), 'utf8');
+  for (const k of ['ok', 'accent', 'bad', 'bg']) assert.match(css, new RegExp(`--${k}: ${D.HOME_STATUS[k]};`), k);
 });
 
 // D3 and Q7 (Claude's reading, for Ricardo to check): on a picture card the body's words take the project's text colour (a dim mix for
@@ -337,11 +400,17 @@ test('home.html, D3: the still layer sits behind the body, takes no click, fills
   assert.match(rule('.card.has-pic'), /color: var\(--card-text, var\(--text\)\)/);
   assert.match(rule('.card.has-pic .root, .card.has-pic .used, .card.has-pic .card-note'), /color-mix\(in srgb, var\(--card-text, var\(--text\)\) 70%, transparent\)/);
   assert.match(rule('.card.has-pic button'), /background: color-mix\(in srgb, var\(--card-bg, var\(--bg\)\) 60%, transparent\);.*border-color: color-mix\(in srgb, var\(--card-text, var\(--text\)\) 35%, transparent\)/s);
-  assert.match(rule('.card.has-pic .lane.needs'), /border-color: var\(--accent\); color: var\(--accent\)/, 'a lane that needs you stays amber');
-  assert.match(rule('.card.has-pic button.danger'), /border-color: var\(--bad\); color: var\(--bad\)/);
+  assert.match(rule('.card.has-pic .lane.needs'), /border-color: var\(--card-accent, var\(--accent\)\); color: var\(--card-accent, var\(--accent\)\)/, 'a lane that needs you: amber that reads (Y2)');
+  assert.match(rule('.card.has-pic button.danger'), /border-color: var\(--card-bad, var\(--bad\)\); color: var\(--card-bad, var\(--bad\)\)/);
+  assert.match(rule('.card.has-pic.open .state, .card.has-pic .cleanup-line.removed'), /color: var\(--card-ok, var\(--ok\)\)/);
+  assert.match(rule('.card.has-pic.needs .state, .card.has-pic .confirm .question, .card.has-pic .cleanup-line.blocked'), /color: var\(--card-accent, var\(--accent\)\)/);
+  // Miguel G1: keyboard focus on a picture card is its own clear ring, in the project's text colour
+  assert.match(rule('.card.has-pic button:focus-visible'), /outline: 2px solid var\(--card-text, var\(--text\)\); outline-offset: 1px/);
   assert.match(rule('.card.needs'), /border-color: var\(--accent\)/, 'the "needs you" border is untouched');
   assert.strictEqual(rule('.card .band-pic'), null, 'no picture rule left on the band');
   assert.doesNotMatch(css, /\.band\.has-pic/);
+  assert.doesNotMatch(css, /band shows its project's own picture/, 'Miguel G3: the CSP comment says D3, not D2');
+  assert.match(css, /a card's body shows a still of its project's own picture or video \(2026-12-19 D3\)/);
 });
 
 test('home.html: the CSP lets the page load a picture or a video from a file: URL, and nothing wider', () => {

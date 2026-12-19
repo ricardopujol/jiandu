@@ -325,3 +325,17 @@ test('homeShot is the process\'s: routed to Home\'s shot with its file, no windo
   assert.deepStrictEqual(await routeProbeLine(JSON.stringify({ cmd: 'homeShot', file: 'C:/x/a.png', token: TOKEN }), { token: TOKEN, windowApi: () => null, appApi: bare }),
     { ok: false, error: 'no Home in this process' });
 });
+
+// PR #289 Miguel G1 (D3 review): verify/probe-home.js puts keyboard focus on a picture card's button and reads its ring
+test('homeFocus is the process\'s: routed to Home\'s focus with its key and act; it needs both; no Home says so', async () => {
+  const asked = [];
+  const home = { focus: async (key, act) => { asked.push([key, act]); return { ok: true, visible: true }; } };
+  const appApi = createAppApi({ probePort: 51000, token: TOKEN, tempRoot: os.tmpdir(), registry: createProjectRegistry(), launchWindow: null, openProject: async () => ({}), home });
+  const route = (obj) => routeProbeLine(JSON.stringify({ ...obj, token: TOKEN }), { token: TOKEN, windowApi: () => null, appApi });
+  assert.deepStrictEqual(await route({ cmd: 'homeFocus', key: 'c:\\p', act: 'open' }), { ok: true, visible: true });
+  assert.deepStrictEqual(await route({ cmd: 'homeFocus', key: 'c:\\p' }), { ok: false, error: 'homeFocus needs a key and an act' });
+  assert.deepStrictEqual(asked, [['c:\\p', 'open']]);
+  const bare = createAppApi({ probePort: 51000, token: TOKEN, tempRoot: os.tmpdir(), registry: createProjectRegistry(), launchWindow: null, openProject: async () => ({}) });
+  assert.deepStrictEqual(await routeProbeLine(JSON.stringify({ cmd: 'homeFocus', key: 'k', act: 'open', token: TOKEN }), { token: TOKEN, windowApi: () => null, appApi: bare }),
+    { ok: false, error: 'no Home in this process' });
+});

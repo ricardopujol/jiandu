@@ -11,7 +11,9 @@
  *      (verify/fixtures/tiny.webm) fill their card BODIES as one still under the veil, with the words and buttons in the project's
  *      text colour (Q7); A and B keep Home's dark body (Q8). Each still is decoded ONCE: three pushes, a filter clear and D's body
  *      growing (its New lane form) decode none again (PR #289 Dexter 1: decode and loadstart counts stay at 1); the page holds no
- *      <img> or <video> at all; then a PNG of Home (.harness\probe-home.png, or OUT)
+ *      <img> or <video> at all. E is a light look with a picture: every picture card's status colours and state line read on its veil
+ *      (4.5:1, PR #289 Miguel Y2), and keyboard focus on a picture card's button is a ring in its text colour (G1). Then a PNG of
+ *      Home (.harness\probe-home.png, or OUT), taken only when the filter shows exactly this probe's five cards (G4)
  *   2  a second --home launch is handed to the running Jiandu and exits 0; there is still one Home, shown
  *   3  a real click on a card's Open opens that project in this process; Home stays open (H4) and the card says "open"
  *   4  Close window on that card closes the project window; Home stays, the process stays (the last project window is dropped)
@@ -220,7 +222,7 @@ const SHOT = process.env.OUT || path.join(HARNESS_DIR, 'probe-home.png');
 // 1e: each scratch project's look, written where its window reads it (host/style.js: <dev>\.claude-custom\look.json). A: its own colours;
 // B: a light look; C: a picture (an SVG, an accepted background type); D: a short video, the checked-in verify/fixtures/tiny.webm
 // (64 x 36, 1 s, 3 KB: PR #289 Miguel Y3, so the video check always runs).
-function seedLooks({ A, B, C, D }) {
+function seedLooks({ A, B, C, D, E }) {
   const write = (p, look, files = {}) => {
     const dir = path.join(p.dev, '.claude-custom');
     fs.mkdirSync(dir, { recursive: true });
@@ -237,6 +239,11 @@ function seedLooks({ A, B, C, D }) {
     { 'background.svg': svg });
   write(D, { appColor: '#0a1f33', textColor: '#d6e6f5', accentColor: '#3fb0c0', darkness: 0.5, background: { file: 'background.webm', setAt: new Date().toISOString() } },
     { 'background.webm': fs.readFileSync(path.join(__dirname, 'fixtures', 'tiny.webm')) });
+  // E (PR #289 Miguel Y2): a LIGHT look with a picture: a white veil, so Home's own status colours would not read on it
+  const pale = '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="200"><defs><linearGradient id="p" x1="0" x2="1"><stop offset="0" stop-color="#fde2c8"/>'
+    + '<stop offset="1" stop-color="#cfe8f7"/></linearGradient></defs><rect width="640" height="200" fill="url(#p)"/><circle cx="120" cy="150" r="80" fill="#f7f1a8"/></svg>';
+  write(E, { mode: 'light', appColor: '#f2efe6', textColor: '#2a2620', accentColor: '#9a4a00', darkness: 0.5,
+    background: { file: 'background.svg', setAt: new Date().toISOString() } }, { 'background.svg': pale });
 }
 
 const homeOf = async (app) => { const r = await command(app, { cmd: 'home' }); return r && r.ok ? r : null; };
@@ -257,15 +264,17 @@ async function main() {
   // O1's own two projects, older than A and B; the checks before O1 look at A and B only (`ours`)
   const C = makeProject('gamma');
   const D = makeProject('delta');
+  const E = makeProject('epsilon');
   o1Keys.add(B.key);
   o1Keys.add(C.key);
   o1Keys.add(D.key);
   // 2026-12-19 D1, D2: each project's own look, in its state root (the container's dev\.claude-custom\, as its window reads it)
-  seedLooks({ A, B, C, D });
+  seedLooks({ A, B, C, D, E });
   const now = Date.now();
   fs.writeFileSync(path.join(uiState, 'home-projects.json'), JSON.stringify({
     version: 1, projects: [{ root: A.container, lastOpened: now - 1000 }, { root: B.container, lastOpened: now - 2000 },
-      { root: C.container, lastOpened: now - 3000 }, { root: D.container, lastOpened: now - 4000 }], pins: [], removed: [],
+      { root: C.container, lastOpened: now - 3000 }, { root: D.container, lastOpened: now - 4000 },
+      { root: E.container, lastOpened: now - 5000 }], pins: [], removed: [],
   }));
 
   // 1
@@ -297,7 +306,7 @@ async function main() {
   const bandOf = (h, key) => { const c = cardIn(h, key); return c ? c.band : null; };
   const picOf = (h, key) => { const c = cardIn(h, key); return c ? c.pic : null; };
   const bodyOf = (h, key) => { const c = cardIn(h, key); return c ? c.body : null; };
-  const picsUp = (h) => [C, D].every((p) => { const x = picOf(h, p.key); return x && x.shown === true; });
+  const picsUp = (h) => [C, D, E].every((p) => { const x = picOf(h, p.key); return x && x.shown === true; });
   const h1e = await waitFor(async () => { const h = await homeOf(app); return h && h.dom && picsUp(h) ? h : null; }, 20000, 300) || (await homeOf(app));
   const a1e = bandOf(h1e, A.key);
   check('1e: A\'s card band is its app colour, its name its text colour, its line its accent colour',
@@ -319,6 +328,31 @@ async function main() {
   check('1e, Q7: on C\'s picture the words and buttons take its text colour (the path a dim mix), the buttons an app-colour ground',
     !!c1b && c1b.button && c1b.button.color === 'rgb(245, 230, 234)' && c1b.root !== a1b.root && /0\.7\)$/.test(c1b.root) && /0\.6\)$/.test(c1b.button.bg),
     JSON.stringify(c1b));
+  // Miguel Y2: each picture card's status colours (open, needs you, danger) read on its veil, 4.5:1 at least, against the veil's own
+  // colour as the page paints it; E is a light look (a white veil), where Home's own green and amber would not read
+  const rgbOfCss = (v) => {
+    const m = /^rgba?\((\d+), (\d+), (\d+)/.exec(v || '');
+    if (m) return m.slice(1, 4).map(Number);
+    const c = /^color\(srgb ([\d.]+) ([\d.]+) ([\d.]+)/.exec(v || '');
+    if (c) return c.slice(1, 4).map((x) => Math.round(Number(x) * 255));
+    const h = /^#([0-9a-f]{6})$/i.exec(v || '');
+    return h ? [0, 2, 4].map((i) => parseInt(h[1].slice(i, i + 2), 16)) : null;
+  };
+  const lumOf = (rgb) => { const [r, g, b] = rgb.map((x) => { const v = x / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  const ratioOf = (a, b) => { const [x, y] = [lumOf(a), lumOf(b)].sort((m, n) => n - m); return Math.round(((x + 0.05) / (y + 0.05)) * 100) / 100; };
+  for (const [name, p] of [['C', C], ['D', D], ['E (light)', E]]) {
+    const x = picOf(h1e, p.key);
+    const veil = x && rgbOfCss(x.veilColour);
+    const ratios = x && veil ? Object.fromEntries(Object.entries(x.status).map(([k, v]) => [k, rgbOfCss(v) ? ratioOf(rgbOfCss(v), veil) : 0])) : null;
+    const state = cardIn(h1e, p.key) && cardIn(h1e, p.key).body && rgbOfCss(cardIn(h1e, p.key).body.state);
+    check(`1e, Y2: ${name}'s status colours and its state line read on its veil (4.5:1 at least)`,
+      !!ratios && Object.values(ratios).every((r) => r >= 4.5) && !!state && ratioOf(state, veil) >= 4.5,
+      JSON.stringify({ veil: x && x.veilColour, status: x && x.status, ratios, state: state && ratioOf(state, veil) }));
+  }
+  const e1b = bodyOf(h1e, E.key);
+  check('1e: E\'s light picture: a white veil, its words in its dark text colour',
+    !!picOf(h1e, E.key) && /^rgb\(2[0-9]{2}, 2[0-9]{2}, 2[0-9]{2}\)$|^color\(srgb 0\.9/.test(picOf(h1e, E.key).veilColour || '') && !!e1b && e1b.button && e1b.button.color === 'rgb(42, 38, 32)',
+    JSON.stringify({ veil: picOf(h1e, E.key) && picOf(h1e, E.key).veilColour, e1b }));
   const d1p = picOf(h1e, D.key);
   check('1e: D\'s video shows ONE still frame in its body: decoded once off the page, one loadstart',
     !!d1p && d1p.shown === true && d1p.decodes === 1 && d1p.loadstarts === 1 && d1p.fits === true, JSON.stringify(d1p));
@@ -326,16 +360,23 @@ async function main() {
   // three pushes (the filter narrows and clears: a card leaves and comes back), then the counts again (PR #289 Dexter 1)
   for (const text of ['delta', 'gamma', '']) { await command(app, { cmd: 'homeType', text }); await sleep(700); }
   const h1f = await waitFor(async () => { const h = await homeOf(app); return h && h.dom && picsUp(h) ? h : null; }, 10000, 300) || (await homeOf(app));
-  const counts = [C, D].map((p) => picOf(h1f, p.key));
-  check('1e: ...three pushes and a filter clear later: still ONE decode per card, D still ONE loadstart, both stills shown, no media',
+  const counts = [C, D, E].map((p) => picOf(h1f, p.key));
+  check('1e: ...three pushes and a filter clear later: still ONE decode per card, D still ONE loadstart, every still shown, no media',
     counts.every((c) => c && c.decodes === 1 && c.shown === true) && counts[1].loadstarts === 1 && h1f.dom.media === 0, JSON.stringify({ counts, media: h1f && h1f.dom && h1f.dom.media }));
   // the PNG shows only this probe's four cards: a live session elsewhere on the machine is a card in "Open now" and pushed delta off
   // the picture. The filter matches the scratch folder (a root spelling), then is cleared for the steps that follow.
   await command(app, { cmd: 'homeType', text: path.basename(tmp) });
-  await waitFor(async () => { const h = await homeOf(app); return h && h.dom && h.dom.cards.length === 4 && picsUp(h) ? true : null; }, 10000, 300);
-  const shot = await command(app, { cmd: 'homeShot', file: SHOT });
+  const five = await waitFor(async () => { const h = await homeOf(app); return h && h.dom && h.dom.cards.length === 5 && picsUp(h) ? h : null; }, 10000, 300);
+  // Miguel G4: the PNG is taken only once the filter shows exactly this probe's five cards, their stills painted; else the probe fails
+  check('1e: ...the filter shows exactly this probe\'s five cards, their stills painted, for the PNG', !!five,
+    JSON.stringify(((await homeOf(app)) || {}).dom && (await homeOf(app)).dom.cards.map((c) => c.key)));
+  const shot = five ? await command(app, { cmd: 'homeShot', file: SHOT }) : { ok: false, error: 'not taken: the five cards did not show' };
   await command(app, { cmd: 'homeType', text: '' });
   check('1e: a PNG of Home is saved', !!shot && shot.ok === true && shot.bytes > 0, JSON.stringify(shot));
+  // Miguel G1: keyboard focus on a picture card's button is a clear 2 px ring in the project's text colour (after the PNG: no ring in it)
+  const focus = await command(app, { cmd: 'homeFocus', key: C.key, act: 'open' });
+  check('1e, G1: keyboard focus on C\'s Open button: a 2 px ring in C\'s text colour', !!focus && focus.ok === true && focus.visible === true
+    && focus.outline === '2px solid rgb(245, 230, 234)', JSON.stringify(focus));
   // D's body grows (its New lane form opens, and Create with no name adds the form's note under it): the still layer grows with it,
   // painted from the kept still, never decoded again
   const grow = await command(app, { cmd: 'homeClick', key: D.key, act: 'new-lane' });

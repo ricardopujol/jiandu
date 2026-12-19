@@ -123,3 +123,26 @@ test('homeProbeApi.memory: Home\'s renderer and the GPU process from the app met
   const noGpu = homeProbeApi({ homeWindow: { win: () => win }, showHome: () => {}, metrics: () => metrics().slice(0, 2) });
   assert.deepStrictEqual((await noGpu.memory()).gpu, null);
 });
+
+// PR #289 Miguel G1: keyboard focus (focusVisible) on a card's button, and the ring it shows
+test('homeProbeApi.focus: focuses the card\'s button as the keyboard would and reads its outline; no button or no Home says so', async () => {
+  const ran = [];
+  const answer = { ok: true, visible: true, outline: '2px solid rgb(1, 2, 3)' };
+  // the probe's Home window sits off the desktop and is never brought to the front (it would take Ricardo's keyboard): DevTools'
+  // focus emulation lets the page match :focus-visible without the OS focus, and is let go after
+  let attached = false;
+  const debuggerStub = { isAttached: () => attached, attach: () => { ran.push('attach'); attached = true; }, detach: () => { ran.push('detach'); attached = false; },
+    sendCommand: async (m, p) => { ran.push(`${m} ${JSON.stringify(p)}`); return {}; } };
+  const win = { webContents: { debugger: debuggerStub, executeJavaScript: async (js) => { ran.push(js); return js.includes('"gone"') ? null : answer; } } };
+  const api = homeProbeApi({ homeWindow: { win: () => win }, showHome: () => {} });
+  assert.deepStrictEqual(await api.focus('c:\\p', 'open'), answer);
+  assert.deepStrictEqual(ran.slice(0, 2), ['attach', 'Emulation.setFocusEmulationEnabled {"enabled":true}']);
+  assert.match(ran[2], /focus\(\{ focusVisible: true \}\)/);
+  assert.match(ran[2], /:focus-visible/);
+  assert.deepStrictEqual(ran.slice(3), ['Emulation.setFocusEmulationEnabled {"enabled":false}', 'detach']);
+  assert.strictEqual(attached, false);
+  ran.length = 0;
+  assert.deepStrictEqual(await api.focus('gone', 'open'), { ok: false, error: 'no such button' });
+  const none = homeProbeApi({ homeWindow: { win: () => null }, showHome: () => {} });
+  assert.deepStrictEqual(await none.focus('k', 'open'), { ok: false, error: 'no such button' });
+});

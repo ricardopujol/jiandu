@@ -2,10 +2,12 @@
 /**
  * MEASURE: Jiandu Home's memory with 12 video cards (PR #289 Miguel Y1, Dexter 1), in a REAL Electron window. (re-runnable)
  *
- *   node scripts/with-heavy-lock.js node verify/probe-home-memory.js      (prints the numbers; exit 0 = it could measure)
+ *   node scripts/with-heavy-lock.js node verify/probe-home-memory.js [--cards N]   (N picture cards, 12 by default, at most 50: Home's
+ *                                                                                 recents; prints the numbers; exit 0 = it could measure)
  *
  * Twelve scratch projects, each with its own 1920x1080 background video (verify/fixtures/frame-1080p.webm, one copy per project, so
- * twelve files and twelve URLs). Home is launched with --home; once its cards are drawn and settled it reads Home's renderer and the
+ * twelve files and twelve URLs). Also read: the bytes of the page's canvases (PR #289 Miguel Y1, G2): the stills it keeps
+ * (#cards data-still-bytes) plus each card's painted canvas (width x height x 4). Home is launched with --home; once its cards are drawn and settled it reads Home's renderer and the
  * GPU process (where video decoders live) from app.getAppMetrics() (the `homeMemory` probe command). Then three pushes and a filter
  * clear (typing in the filter box), a settle, and the same read again. Also counted: <video> and <img> elements in Home's page.
  *
@@ -23,7 +25,8 @@ const ROOT = path.join(__dirname, '..');
 const { createHygieneRegistry } = require('./lib/process-hygiene');
 const { tmpDir } = require(path.join(ROOT, 'test', 'tmp-dir'));
 
-const CARDS = 12;
+const at = process.argv.indexOf('--cards');
+const CARDS = at > 0 && /^\d+$/.test(process.argv[at + 1] || '') ? Math.min(50, Math.max(1, Number(process.argv[at + 1]))) : 12;
 const SETTLE_MS = 12000;
 const hygiene = createHygieneRegistry();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -124,14 +127,20 @@ async function main() {
   }));
   const app = await launchHome();
   const shown = await waitFor(async () => { const h = await command(app, { cmd: 'home' }); return h && h.ok && h.dom && h.dom.cards.length >= CARDS ? h : null; }, 60000);
-  if (!shown) { console.log('FAIL  Home did not show 12 cards'); return 1; }
+  if (!shown) { console.log(`FAIL  Home did not show ${CARDS} cards`); return 1; }
   await sleep(SETTLE_MS);
   const media = async () => command(app, { cmd: 'home' }).then((h) => (h && h.dom ? h.dom.cards.map((c) => (c.pic ? (c.pic.shown ? 'still' : 'unpainted') : null)) : null));
+  const canvas = async () => { const h = await command(app, { cmd: 'home' }); return h && h.dom ? { stillBytes: h.dom.stillBytes, canvasBytes: h.dom.canvasBytes,
+    painted: h.dom.cards.filter((c) => c.pic && c.pic.shown).length, decodes: h.dom.cards.reduce((n, c) => n + (c.pic ? c.pic.decodes : 0), 0) } : null; };
   const first = await command(app, { cmd: 'homeMemory' });
+  const c1 = await canvas();
+  console.log(`canvases:      ${JSON.stringify(c1)}  = ${c1 ? Math.round((c1.stillBytes + c1.canvasBytes) / 1024) : '?'} KB`);
   console.log(`settled:       ${JSON.stringify(first)}  band media: ${JSON.stringify(await media())}`);
   for (const text of ['video', '', 'video-0', '']) { await command(app, { cmd: 'homeType', text }); await sleep(1000); }
   await sleep(5000);
   const second = await command(app, { cmd: 'homeMemory' });
+  const c2 = await canvas();
+  console.log(`canvases then: ${JSON.stringify(c2)}  = ${c2 ? Math.round((c2.stillBytes + c2.canvasBytes) / 1024) : '?'} KB`);
   console.log(`after pushes:  ${JSON.stringify(second)}`);
   console.log(`RESULT  home renderer private ${first.home && first.home.privateKB} KB -> ${second.home && second.home.privateKB} KB; `
     + `GPU private ${first.gpu && first.gpu.privateKB} KB -> ${second.gpu && second.gpu.privateKB} KB (${CARDS} 1080p video cards)`);

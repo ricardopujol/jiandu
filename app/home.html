@@ -4,8 +4,8 @@
   <meta charset="utf-8" />
   <title>Jiandu Home</title>
   <!-- Jiandu Home (documentation/DESIGN_PROJECT_HUB.md). No inline script, no network: the cards come from main over the preload.
-       img-src and media-src 'self': a card's band shows its project's own picture or a still of its video (2026-12-19 D2), loaded as
-       the project window loads it, from a file:/// URL (on a file: page 'self' matches file:/// URLs: app/renderer.html). No data:,
+       img-src and media-src 'self': a card's body shows a still of its project's own picture or video (2026-12-19 D3), decoded once
+       off the page from the file:/// URL the project window loads (on a file: page 'self' matches file:/// URLs: app/renderer.html). No data:,
        blob: or web source. -->
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; media-src 'self'" />
   <style>
@@ -62,8 +62,10 @@
     .card.has-pic button { background: color-mix(in srgb, var(--card-bg, var(--bg)) 60%, transparent); color: var(--card-text, var(--text));
       border-color: color-mix(in srgb, var(--card-text, var(--text)) 35%, transparent); }
     .card.has-pic button:hover { border-color: var(--accent); }
-    .card.has-pic .lane.needs { border-color: var(--accent); color: var(--accent); }
-    .card.has-pic button.danger { border-color: var(--bad); color: var(--bad); }
+    .card.has-pic .lane.needs { border-color: var(--card-accent, var(--accent)); color: var(--card-accent, var(--accent)); }
+    .card.has-pic button.danger { border-color: var(--card-bad, var(--bad)); color: var(--card-bad, var(--bad)); }
+    /* Miguel G1: keyboard focus on a picture card: its own clear ring, in the project's text colour */
+    .card.has-pic button:focus-visible { outline: 2px solid var(--card-text, var(--text)); outline-offset: 1px; }
     .card .head { display: flex; align-items: center; gap: 6px; }
     .card .label { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .card.pinned .pin-mark::before { content: '\1F4CC'; font-size: 11px; color: var(--pin); }
@@ -89,6 +91,10 @@
     .cleanup { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
     .cleanup-line.removed { color: var(--ok); }
     .cleanup-line.blocked { color: var(--accent); }
+    /* Miguel Y2: on a picture card the status colours read on its veil (4.5:1 at least): --card-ok/accent/bad, derived from Home's own
+       by app/home-display.js cardPic. The card's "needs you" border keeps Home's amber. */
+    .card.has-pic.open .state, .card.has-pic .cleanup-line.removed { color: var(--card-ok, var(--ok)); }
+    .card.has-pic.needs .state, .card.has-pic .confirm .question, .card.has-pic .cleanup-line.blocked { color: var(--card-accent, var(--accent)); }
     .spike { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
     .spike-question { flex: 1 1 100%; }
     .empty { color: var(--dim); padding: 40px 0; text-align: center; grid-column: 1 / -1; }
