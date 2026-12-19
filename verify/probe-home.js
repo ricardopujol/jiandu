@@ -7,6 +7,8 @@
  *
  *   1  a --home launch shows Home and no project window: the page is the real home.html (the display's ONE global name is there, so the
  *      IIFE loaded in a real window), its two seeded projects are cards, the process owns the app lock
+ *   1e (2026-12-19 D1, D2) each card's band is its project's look: A's own colours, B's light look, C's picture under its veil, D's
+ *      video as one paused still (skipped when ffmpeg is not on PATH to make one); then a PNG of Home (.harness\probe-home.png, or OUT)
  *   2  a second --home launch is handed to the running Jiandu and exits 0; there is still one Home, shown
  *   3  a real click on a card's Open opens that project in this process; Home stays open (H4) and the card says "open"
  *   4  Close window on that card closes the project window; Home stays, the process stays (the last project window is dropped)
@@ -210,6 +212,35 @@ function fireHook(pid, event, payload) {
 }
 const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
 
+// 1e: the PNG of Home for Ricardo's live look (.harness is gitignored)
+const SHOT = process.env.OUT || path.join(HARNESS_DIR, 'probe-home.png');
+// 1e: each scratch project's look, written where its window reads it (host/style.js: <dev>\.claude-custom\look.json). A: its own colours;
+// B: a light look; C: a picture (an SVG, an accepted background type); D: a short video, made with ffmpeg when it is on PATH (else
+// none, and the video check is skipped). Returns whether D has its video.
+function seedLooks({ A, B, C, D }) {
+  const write = (p, look, files = {}) => {
+    const dir = path.join(p.dev, '.claude-custom');
+    fs.mkdirSync(dir, { recursive: true });
+    for (const [name, body] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), body);
+    fs.writeFileSync(path.join(dir, 'look.json'), JSON.stringify({ version: 1, ...look }));
+    return dir;
+  };
+  write(A, { appColor: '#11360c', textColor: '#e8f0e0', accentColor: '#f0c040', darkness: 0.5 });
+  write(B, { mode: 'light', appColor: '#f2efe6', textColor: '#2a2620', accentColor: '#9a4a00', darkness: 0.3 });
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="200"><defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#ff7a59"/>'
+    + '<stop offset="1" stop-color="#3a7bd5"/></linearGradient></defs><rect width="640" height="200" fill="url(#g)"/>'
+    + '<circle cx="520" cy="60" r="70" fill="#ffe066"/></svg>';
+  write(C, { appColor: '#3a1020', textColor: '#f5e6ea', accentColor: '#e05a7a', darkness: 0.4, background: { file: 'background.svg', setAt: new Date().toISOString() } },
+    { 'background.svg': svg });
+  const dDir = write(D, { appColor: '#0a1f33', textColor: '#d6e6f5', accentColor: '#3fb0c0', darkness: 0.5 });
+  try {
+    execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=320x180:rate=10', '-t', '2',
+      '-c:v', 'libvpx', '-b:v', '300k', path.join(dDir, 'background.webm')], { stdio: 'pipe', windowsHide: true, timeout: 60000 });
+  } catch { return false; }
+  write(D, { appColor: '#0a1f33', textColor: '#d6e6f5', accentColor: '#3fb0c0', darkness: 0.5, background: { file: 'background.webm', setAt: new Date().toISOString() } });
+  return true;
+}
+
 const homeOf = async (app) => { const r = await command(app, { cmd: 'home' }); return r && r.ok ? r : null; };
 const windowsOf = async (app) => { const r = await command(app, { cmd: 'windows' }); return r && r.ok !== false ? r : null; };
 // This run's projects only: a host another lane's probe left running shows on Home as a windowless card of its own.
@@ -231,6 +262,8 @@ async function main() {
   o1Keys.add(B.key);
   o1Keys.add(C.key);
   o1Keys.add(D.key);
+  // 2026-12-19 D1, D2: each project's own look, in its state root (the container's dev\.claude-custom\, as its window reads it)
+  const video = seedLooks({ A, B, C, D });
   const now = Date.now();
   fs.writeFileSync(path.join(uiState, 'home-projects.json'), JSON.stringify({
     version: 1, projects: [{ root: A.container, lastOpened: now - 1000 }, { root: B.container, lastOpened: now - 2000 },
@@ -258,6 +291,33 @@ async function main() {
   check('1b: ...and main logged the refusal', /tried to navigate \(will-(?:frame-)?navigate\) and was refused/.test(app.out), app.out.slice(-400));
   const lock = await command(app, { cmd: 'appLock' });
   check('1: ...this process owns the probe\'s app lock', !!lock && lock.owns === true, JSON.stringify(lock));
+
+  // 1e (2026-12-19 D1, D2): every card's head is a band in its project's colours; a picture shows in it under the veil; a video is one
+  // still frame that never plays. Then a PNG of Home for Ricardo's live look.
+  const bandOf = (h, key) => { const c = h && h.dom ? h.dom.cards.find((x) => x.key === key) : null; return c ? c.band : null; };
+  const picsUp = (h) => { const cb = bandOf(h, C.key); const db = bandOf(h, D.key); return cb && cb.picShown === true && (!video || (db && db.picShown === true)); };
+  const h1e = await waitFor(async () => { const h = await homeOf(app); return h && h.dom && picsUp(h) ? h : null; }, 20000, 300) || (await homeOf(app));
+  const a1e = bandOf(h1e, A.key);
+  check('1e: A\'s card band is its app colour, its name its text colour, its line its accent colour',
+    !!a1e && a1e.bg === 'rgb(17, 54, 12)' && a1e.text === 'rgb(232, 240, 224)' && a1e.accent === 'rgb(240, 192, 64)' && a1e.pic === null, JSON.stringify(a1e));
+  check('1e: ...the band is about 35 px tall (8 px padding and the name), plus its 3 px line', !!a1e && a1e.height >= 32 && a1e.height <= 42, JSON.stringify(a1e && a1e.height));
+  const b1e = bandOf(h1e, B.key);
+  check('1e: B\'s light-mode look: a light band with its dark text', !!b1e && b1e.bg === 'rgb(242, 239, 230)' && b1e.text === 'rgb(42, 38, 32)', JSON.stringify(b1e));
+  const c1e = bandOf(h1e, C.key);
+  check('1e: C\'s picture shows in its band (the CSP lets the file: image in), under its veil at its darkness',
+    !!c1e && c1e.pic === 'img' && c1e.picShown === true && c1e.veil === '0.4' && c1e.bg === 'rgb(58, 16, 32)', JSON.stringify(c1e));
+  if (video) {
+    const d1e = bandOf(h1e, D.key);
+    check('1e: D\'s video shows ONE still frame in its band: decoded, paused', !!d1e && d1e.pic === 'video' && d1e.picShown === true && d1e.paused === true, JSON.stringify(d1e));
+    await sleep(2000);
+    const d1f = bandOf(await homeOf(app), D.key);
+    check('1e: ...and it is still paused 2 s and some pushes later (a video never plays on Home)', !!d1f && d1f.paused === true, JSON.stringify(d1f));
+  } else {
+    console.log('SKIP  1e: D\'s video still (no ffmpeg on PATH to make a test video)');
+  }
+  const shot = await command(app, { cmd: 'homeShot', file: SHOT });
+  check('1e: a PNG of Home is saved', !!shot && shot.ok === true && shot.bytes > 0, JSON.stringify(shot));
+  console.log(`      Home PNG: ${SHOT}`);
 
   // 2
   const second = await launchHome();

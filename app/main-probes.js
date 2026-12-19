@@ -83,6 +83,11 @@ function homeProbeApi({ homeWindow, showHome }) {
         cls: c.className, state: (c.querySelector('.state') || {}).textContent || '',
         ask: (c.querySelector('.confirm .question') || {}).textContent || null, note: (c.querySelector('.card-note') || {}).textContent || null,
         form: !!c.querySelector('.lane-form'), section: (c.closest('[data-section]') || { dataset: {} }).dataset.section || null,
+        band: (() => { const b = c.querySelector('.band'); if (!b) return null; const s = getComputedStyle(b); const p = b.querySelector('.band-pic');
+          return { bg: s.backgroundColor, text: getComputedStyle(b.querySelector('.label')).color, accent: s.borderBottomColor,
+            height: b.getBoundingClientRect().height, veil: getComputedStyle(b, '::after').opacity, pic: p ? p.tagName.toLowerCase() : null,
+            picShown: !p ? null : p.tagName === 'IMG' ? p.complete && p.naturalWidth > 0 : p.readyState >= 2,
+            paused: p && p.tagName === 'VIDEO' ? p.paused : null }; })(),
         cleanup: [...c.querySelectorAll('.cleanup-line, .spike-question')].map((n) => n.textContent) })),
         heads: [...document.querySelectorAll('[data-section]:not([hidden]) .section-head')].map((h) => h.textContent),
         summary: document.getElementById('summary').textContent,
@@ -134,6 +139,13 @@ function homeProbeApi({ homeWindow, showHome }) {
     },
     // Home's own close, as its close button makes it (H5: with no window left, Jiandu quits)
     async close() { const w = homeWindow.win(); if (!w) return { ok: false, error: 'Home is not open' }; w.close(); return { ok: true }; },
+    // 2026-12-19 D1, D2: a picture of Home's page for a live look (capture: retried while empty, checked on disk)
+    async shot(file) {
+      if (typeof file !== 'string' || !/\.png$/i.test(file)) return { ok: false, error: 'homeShot needs a .png file' };
+      const w = homeWindow.win();
+      if (!w) return { ok: false, error: 'Home is not open' };
+      return { ok: true, file, bytes: await capture(w.webContents, file) };
+    },
   };
 }
 

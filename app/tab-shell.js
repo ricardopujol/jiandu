@@ -2854,6 +2854,9 @@ async function handleProbeCommand(line, api, expectedToken) {
       case 'homeNavigate':
         if (typeof cmd.url !== 'string' || !cmd.url) return { ok: false, error: 'homeNavigate needs a url' };
         return await api.homeNavigate(cmd.url);
+      case 'homeShot':
+        if (typeof cmd.file !== 'string' || !cmd.file) return { ok: false, error: 'homeShot needs a file' };
+        return await api.homeShot(cmd.file);
       case 'reader-unsaved':
         if (typeof cmd.key !== 'string' || !cmd.key || typeof cmd.path !== 'string' || !cmd.path) return { ok: false, error: 'reader-unsaved needs a key and a path' };
         return await api.readerUnsaved(cmd.key, cmd.path);

@@ -93,3 +93,17 @@ test('homeProbeApi: with no Home window every page action says so, and show() sh
   assert.deepStrictEqual(await api.show(), { ok: true });
   assert.strictEqual(shown, 1);
 });
+
+// 2026-12-19 D1, D2: verify/probe-home.js saves a picture of Home for Ricardo's live look
+test('homeProbeApi.shot: a PNG of Home\'s page written to a .png file; refused with no Home or a file that is not a .png', async () => {
+  const none = homeProbeApi({ homeWindow: { win: () => null }, showHome: () => {} });
+  assert.deepStrictEqual(await none.shot('C:/x/home.png'), { ok: false, error: 'Home is not open' });
+  const png = Buffer.from('PNGDATA');
+  const win = { webContents: { capturePage: async () => ({ toPNG: () => png }) } };
+  const api = homeProbeApi({ homeWindow: { win: () => win }, showHome: () => {} });
+  const file = path.join(tmpDir('cc-home-shot-'), 'home.png');
+  assert.deepStrictEqual(await api.shot(file), { ok: true, file, bytes: png.length });
+  assert.deepStrictEqual(fs.readFileSync(file), png);
+  assert.deepStrictEqual(await api.shot(path.join(path.dirname(file), 'home.txt')), { ok: false, error: 'homeShot needs a .png file' });
+  assert.deepStrictEqual(await api.shot(5), { ok: false, error: 'homeShot needs a .png file' });
+});

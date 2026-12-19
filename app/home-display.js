@@ -4,7 +4,8 @@
  * nothing: main's app/home-controller.js builds the cards, filters them, and validates every ask. This file draws what it is pushed and
  * says what was clicked.
  *
- *   cardsHtml(payload, ui) the cards (or the empty-state line), every string escaped: a folder may be named anything. `ui` is the
+ *   cardsHtml(payload, ui) the cards (or the empty-state line), every string escaped: a folder may be named anything. Each card's
+ *                          head is a band in its project's colours and still picture (`look`, 2026-12-19 D1 and D2: bandHtml). `ui` is the
  *                          page's own state (H-PR3): the card asking "Stop 2 sessions in viral? Stop / Cancel" (H8, no popup), the
  *                          open New lane form (a type prefix and a name), and each card's last note ("Stopped 2 sessions.")
  *   summaryText(summary)   "2 open · 1 needs you"
@@ -112,6 +113,36 @@ function cleanupHtml(c) {
   return all.length === 0 ? '' : `<div class="cleanup">${all.join('')}</div>`;
 }
 
+// 2026-12-19 D1, D2: the band across the card's head, in its project's colours (main's `look`: app/home-look.js). A colour is drawn
+// inline only when it is #rrggbb; anything else leaves Home's own (home.html's fallbacks). The picture is a file:/// URL of a known
+// kind or nothing; a video is ONE still frame: muted, paused (no autoplay, no loop), at STILL_AT seconds, so it costs nothing per tick.
+const HEX = /^#[0-9a-f]{6}$/i;
+const hexOf = (v) => (typeof v === 'string' && HEX.test(v) ? v.toLowerCase() : null);
+const STILL_AT = 0.1;
+const MAX_DARKNESS = 0.95;           // host/look.js MAX_DARKNESS: the veil is never fully opaque
+const isDarkness = (d) => typeof d === 'number' && Number.isFinite(d) && d >= 0 && d <= MAX_DARKNESS;
+
+function bandPicture(look) {
+  const p = look.picture;
+  if (!p || typeof p !== 'object' || (p.kind !== 'image' && p.kind !== 'video') || typeof p.url !== 'string' || !/^file:\/\/\//.test(p.url)) return null;
+  return p.kind === 'video' ? { tag: 'video', src: `${p.url}#t=${STILL_AT}` } : { tag: 'img', src: p.url };
+}
+
+function bandHtml(c) {
+  const look = c.look && typeof c.look === 'object' && !Array.isArray(c.look) ? c.look : {};
+  const pic = bandPicture(look);
+  const vars = [['--band-bg', hexOf(look.bg)], ['--band-text', hexOf(look.text)], ['--band-accent', hexOf(look.accent)]]
+    .filter(([, v]) => v !== null).map(([k, v]) => `${k}:${v}`);
+  if (pic && isDarkness(look.darkness)) vars.push(`--band-dark:${look.darkness}`);
+  const media = !pic ? ''
+    : pic.tag === 'video'
+      ? `<video class="band-pic" src="${esc(pic.src)}" muted preload="metadata" tabindex="-1" aria-hidden="true" disablepictureinpicture></video>`
+      : `<img class="band-pic" src="${esc(pic.src)}" alt="" aria-hidden="true">`;
+  return `<div class="band${pic ? ' has-pic' : ''}${look.light === true ? ' light' : ''}"${vars.length ? ` style="${vars.join(';')}"` : ''}>`
+    + media
+    + `<div class="head"><span class="pin-mark" aria-hidden="true"></span><span class="label">${esc(c.label)}</span></div></div>`;
+}
+
 function cardHtml(c, now, ui) {
   const u = ui && typeof ui === 'object' ? ui : {};
   const needs = isCount(c.needs) && c.needs > 0;
@@ -121,7 +152,7 @@ function cardHtml(c, now, ui) {
     : '';
   const used = usedText(c.lastUsed, now);
   return `<div class="${cls}" data-key="${esc(c.key)}">`
-    + `<div class="head"><span class="pin-mark" aria-hidden="true"></span><span class="label">${esc(c.label)}</span></div>`
+    + bandHtml(c)
     + `<div class="root">${esc(c.root)}</div>`
     + `<div class="status"><span class="state">${esc(stateText(c))}</span>${used ? `<span class="used">${esc(used)}</span>` : ''}</div>`
     + lanes
@@ -237,6 +268,10 @@ function start(doc, home) {
       const old = olds.get(c.key) || null;
       tpl.innerHTML = cardHtml(c, last.now, ui);
       const fresh = tpl.content.firstElementChild;
+      // D2: the band's picture element is kept while its source is the same, so a video is not loaded and decoded again per push
+      const oldPic = old ? old.querySelector('.band-pic') : null;
+      const newPic = fresh.querySelector('.band-pic');
+      if (oldPic && newPic && oldPic.tagName === newPic.tagName && oldPic.getAttribute('src') === newPic.getAttribute('src')) newPic.replaceWith(oldPic);
       if (old && ui.forms[c.key] && old.querySelector('.lane-form')) {
         // a part new to the kept card goes where a fresh render puts it: before `before` when that is there (PR #270 Miguel G7)
         const swap = (sel, before) => {
@@ -245,6 +280,7 @@ function start(doc, home) {
           const at = before ? old.querySelector(before) : null;
           if (a && b) a.replaceWith(b); else if (a) a.remove(); else if (b && at) at.before(b); else if (b) old.appendChild(b);
         };
+        swap('.band');
         swap('.status');
         swap('.cleanup', '.lane-form');
         swap('.card-note');
@@ -392,7 +428,7 @@ function start(doc, home) {
   doc.getElementById('choose').addEventListener('click', () => home.act({ action: 'choose-folder' }));
 }
 
-const API = { cleanupHtml, cardsHtml, summaryText, usedText, stateText, clickTarget, start };
+const API = { cleanupHtml, cardsHtml, summaryText, usedText, stateText, clickTarget, start, hexOf, STILL_AT };
 
 if (typeof module !== 'undefined' && module.exports) module.exports = API;
 else {

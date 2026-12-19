@@ -46,7 +46,7 @@ test('PR #263 Miguel Y2: Home\'s disk facts go through the one path cache (recor
   assert.match(MAIN, /const homePaths = createHomePaths\(\{ projectOf, exists: \(p\) => fs\.existsSync\(p\) \}\);/);
   assert.match(MAIN, /createHomeRecord\(\{ store: uiStore, projectOf: homePaths\.projectOf,/);
   assert.match(MAIN, /projectOf: homePaths\.projectOf, exists: homePaths\.exists, keyOf: normPath,/);
-  assert.match(MAIN, /onSourcesChanged: \(\) => homePaths\.clear\(\),/);
+  assert.match(MAIN, /onSourcesChanged: \(\) => \{ homePaths\.clear\(\); homeLooks\.clear\(\); \},/);
 });
 
 test('PR #263 Dexter 1 / Dexter 8: a closed Home forgets its filter; the cards hear only live project windows', () => {
@@ -81,7 +81,7 @@ test('H-PR3 (PR #265 Miguel Y1): the Stop and New lane effects are app/home-acti
   // a forced refresh (after a Stop) asks the shared read fresh (PR #267 Dexter 1, Miguel Y1)
   assert.match(MAIN, /windowless: \(\{ force \} = \{\}\) => homeSessionRows\(\{ fresh: force === true \}\),\s*projectOf: homePaths\.projectOf, exists: homePaths\.exists, keyOf: normPath,/);
   // PR #269 Miguel R2 / Dexter 2: the hold reads only while Home is open and shown, as the 30 s beat does
-  assert.match(MAIN, /onSourcesChanged: \(\) => homePaths\.clear\(\),\s*visible: \(\) => homeWindow\.isOpen\(\) && homeWindow\.isVisible\(\),/);
+  assert.match(MAIN, /onSourcesChanged: \(\) => \{ homePaths\.clear\(\); homeLooks\.clear\(\); \},\s*visible: \(\) => homeWindow\.isOpen\(\) && homeWindow\.isVisible\(\),/);
   assert.match(MAIN, /askStop: \(key\) => homeActions\.ask\(key\),\s*stopSessions: \(key, token\) => homeActions\.stop\(key, token\),\s*newLane: \(root, branch\) => homeActions\.newLane\(root, branch\),/);
   assert.doesNotMatch(MAIN, /stopFolder\(/, 'never the folder stop: it matches a row\'s install (PR #265 Dexter 1)');
   // PR #267: a session Home's Stop ended is dropped from the tray's kept list (host/shared-read.js forget, host/background-hosts.js withoutHost)
@@ -90,4 +90,12 @@ test('H-PR3 (PR #265 Miguel Y1): the Stop and New lane effects are app/home-acti
 
 test('Home\'s close follows the project window\'s rule (H5): it hides only with minimise-on-close, a tray, and no quit under way', () => {
   assert.match(MAIN, /hidesOnClose: \(\) => hidesOnClose\(\{ settings: readTraySettings\(uiStore\), trayExists: !!trayController && trayController\.state\(\)\.exists, quitting \}\),/);
+});
+
+// 2026-12-19 D1, D2: each card in its project's colours (app/home-look.js), its behaviour in test/home-look.test.js
+test('each Home card gets its project\'s look: read once per card (cached), cleared with the disk facts, never over a UNC path', () => {
+  assert.match(MAIN, /const THEME_REGISTRY_DIR = process\.env\.CLAUDE_CUSTOM_REGISTRY \|\| path\.join\(__dirname, '\.\.', 'registry'\);/);
+  assert.match(MAIN, /const homeLooks = createHomeLooks\(\{\s*read: \(root\) => \(isRemote\(root\) \? null : cardLook\(root, \{ projectOf: homePaths\.projectOf, readLook: \(dir\) => readLook\(dir\),\s*resolveTheme: \(r\) => resolveTheme\(r, \{ registryDir: THEME_REGISTRY_DIR \}\) \}\)\),\s*\}\);/);
+  assert.match(MAIN, /lookOf: \(card\) => homeLooks\.of\(card\.key, card\.root\),/);
+  assert.match(MAIN, /onSourcesChanged: \(\) => \{ homePaths\.clear\(\); homeLooks\.clear\(\); \},/);
 });

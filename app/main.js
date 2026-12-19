@@ -137,7 +137,10 @@ const taskLogsRoot = path.join(require('os').tmpdir(), 'claude');
 const { createResourcesService, parseWarnAt } = require('./resources-service');
 const { createChipStore, watchChip, KEY: CHIP_KEY } = require('../host/chip-store');
 const { createHomeRecord } = require('./home-record');
-const { createHomePaths } = require('./home-paths');
+const { createHomePaths, isRemote } = require('./home-paths');
+const { cardLook, createHomeLooks } = require('./home-look');
+const { readLook } = require('../host/style');
+const { resolveTheme } = require('../host/themes');
 const { createScoreStore } = require('../host/game-scores');
 const { listDeps, hostStopDeps } = require('../host/stop-deps');
 const { stopHost } = require('../host/stop-holder');
@@ -172,6 +175,14 @@ const gameScores = createScoreStore(uiStore);   // #41: the wait games' bests, i
 // and never a UNC or \\?\ path at all. Cleared when the controller's source lists change.
 const homePaths = createHomePaths({ projectOf, exists: (p) => fs.existsSync(p) });
 const homeRecord = createHomeRecord({ store: uiStore, projectOf: homePaths.projectOf, log: (l) => console.log(l) });
+// 2026-12-19 D1, D2: each Home card in its project's colours and still picture (app/home-look.js), read where the project window reads
+// them, over the registry theme the hosts read (host/host.js REGISTRY_DIR). Once per card per LOOK_MAX_AGE_MS, cleared with the disk
+// facts; a UNC or \\?\ root is never read on main (app/home-paths.js isRemote): its card has Home's own colours.
+const THEME_REGISTRY_DIR = process.env.CLAUDE_CUSTOM_REGISTRY || path.join(__dirname, '..', 'registry');
+const homeLooks = createHomeLooks({
+  read: (root) => (isRemote(root) ? null : cardLook(root, { projectOf: homePaths.projectOf, readLook: (dir) => readLook(dir),
+    resolveTheme: (r) => resolveTheme(r, { registryDir: THEME_REGISTRY_DIR }) })),
+});
 const readDim = () => sanitizeDim((uiStore.read(UI_KEY, {}) || {}).unfocusedDim);
 
 // An explicit CLAUDE_CUSTOM_PORT is honoured exactly and never stepped: someone who names a port means that port, and quietly
@@ -549,7 +560,8 @@ const homeController = createHomeController({
   windowless: ({ force } = {}) => homeSessionRows({ fresh: force === true }),
   projectOf: homePaths.projectOf, exists: homePaths.exists, keyOf: normPath, labelOf: (root) => projectLabel(root),
   push: (payload) => homeWindow.send(payload),
-  onSourcesChanged: () => homePaths.clear(),
+  lookOf: (card) => homeLooks.of(card.key, card.root),
+  onSourcesChanged: () => { homePaths.clear(); homeLooks.clear(); },
   visible: () => homeWindow.isOpen() && homeWindow.isVisible(),
   effects: {
     // every open takes the one open path (app/open-queue.js -> app/open-project.js): today's launch rules; H4: the project comes forward

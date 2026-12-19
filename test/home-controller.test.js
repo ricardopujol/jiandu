@@ -902,3 +902,30 @@ test('W-PR2: a spike ask is validated: a real card, a path string; with no clean
   u.c.sync();
   assert.deepStrictEqual(await u.c.act({ action: 'spike-keep', key: 'c:\\a', lane: 'C:\\a\\spike-z' }), { ok: false, error: 'no such spike offer' });
 });
+
+// 2026-12-19, D1 and D2: each card carries its project's look (app/home-look.js), handed in as lookOf(card)
+test('each card carries its project\'s look from lookOf, asked with the card\'s key and root', () => {
+  const asked = [];
+  const t = rig({ lookOf: (c) => { asked.push([c.key, c.root]); return c.key === 'c:\\a' ? { bg: '#11360c', text: '#e8f0e0', accent: '#f0c040', darkness: 0.5, light: false, picture: null } : null; } });
+  t.c.sync();
+  assert.deepStrictEqual(t.last().cards.find((c) => c.key === 'c:\\a').look, { bg: '#11360c', text: '#e8f0e0', accent: '#f0c040', darkness: 0.5, light: false, picture: null });
+  assert.ok(!('look' in t.last().cards.find((c) => c.key === 'c:\\b')), 'no look: no field (the page draws Home\'s own colours)');
+  assert.deepStrictEqual(asked, [['c:\\a', 'C:\\a'], ['c:\\b', 'C:\\b']]);
+});
+
+test('a lookOf that throws gives that card no look and the push still happens; with no lookOf there is no look field', () => {
+  const t = rig({ lookOf: () => { throw new Error('EBUSY'); } });
+  t.c.sync();
+  assert.strictEqual(t.last().cards.length, 2);
+  assert.ok(t.last().cards.every((c) => !('look' in c)));
+  const u = rig();
+  u.c.sync();
+  assert.ok(u.last().cards.every((c) => !('look' in c)));
+});
+
+test('a filter keystroke draws the shown cards with their looks too', () => {
+  const t = rig({ lookOf: (c) => ({ bg: c.key === 'c:\\a' ? '#111111' : '#222222' }) });
+  t.c.sync();
+  t.c.act({ action: 'filter', text: 'b' });
+  assert.deepStrictEqual(t.last().cards.map((c) => [c.key, c.look.bg]), [['c:\\b', '#222222']]);
+});

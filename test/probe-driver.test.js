@@ -309,3 +309,19 @@ test('webContents with no counter answers count: null (#231 P4)', async () => {
   const api = createAppApi({ probePort: 1, token: TOKEN, tempRoot: os.tmpdir(), registry: createProjectRegistry(), launchWindow: null, openProject: async () => ({}) });
   assert.strictEqual((await api.webContents()).count, null);
 });
+
+// 2026-12-19 D1, D2: verify/probe-home.js saves a PNG of Home; the process answers it, never a window
+test('homeShot is the process\'s: routed to Home\'s shot with its file, no window looked up; it needs a file; no Home says so', async () => {
+  const shots = [];
+  const home = { shot: async (file) => { shots.push(file); return { ok: true, file, bytes: 3 }; } };
+  const appApi = createAppApi({ probePort: 51000, token: TOKEN, tempRoot: os.tmpdir(), registry: createProjectRegistry(), launchWindow: null, openProject: async () => ({}), home });
+  const resolved = [];
+  const route = (obj) => routeProbeLine(JSON.stringify({ ...obj, token: TOKEN }), { token: TOKEN, windowApi: (r) => { resolved.push(r); return null; }, appApi });
+  assert.deepStrictEqual(await route({ cmd: 'homeShot', file: 'C:/x/home.png' }), { ok: true, file: 'C:/x/home.png', bytes: 3 });
+  assert.deepStrictEqual(await route({ cmd: 'homeShot' }), { ok: false, error: 'homeShot needs a file' });
+  assert.deepStrictEqual(shots, ['C:/x/home.png']);
+  assert.deepStrictEqual(resolved, []);
+  const bare = createAppApi({ probePort: 51000, token: TOKEN, tempRoot: os.tmpdir(), registry: createProjectRegistry(), launchWindow: null, openProject: async () => ({}) });
+  assert.deepStrictEqual(await routeProbeLine(JSON.stringify({ cmd: 'homeShot', file: 'C:/x/a.png', token: TOKEN }), { token: TOKEN, windowApi: () => null, appApi: bare }),
+    { ok: false, error: 'no Home in this process' });
+});
