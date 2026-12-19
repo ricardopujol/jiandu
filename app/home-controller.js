@@ -39,7 +39,8 @@
  *     closed()    the Home window closed: its filter goes, so a new Home shows every card under an empty box (PR #263 Dexter 1).
  *
  *   pagePayload(model, filter, now) -> { cards, summary, filter, empty, now }: the shown cards with only the wired actions
- *   (WIRED_ACTIONS), `empty` the empty-state line or null.
+ *   (WIRED_ACTIONS), `empty` the empty-state line or null. A card carries `look` (its project's colours and still picture:
+ *   app/home-look.js, 2026-12-19 D1 and D2) when deps.lookOf(card) gives one; none, or a lookOf that throws, is no field.
  *   windowFacts(projectWindows, needsYouKeys) -> the model's windows: each LIVE project window's tabs, needs and lanes. A registered
  *   window whose BrowserWindow is gone is left out, so its card is closed and offers Open (PR #263 Dexter 8).
  *
@@ -82,7 +83,14 @@ const EMPTY_RECORD = () => ({ projects: [], pins: [], removed: [] });
 
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 
-function pagePayload(model, filter, now, stopping = new Set(), cleanupOf = () => null) {
+// the card's `look` field (app/home-look.js), or none: a look that is not an object, or a lookOf that throws, is no look (Miguel S1)
+function lookFor(lookOf, c) {
+  let look = null;
+  try { look = lookOf(c); } catch { look = null; }
+  return isObj(look) ? { look } : {};
+}
+
+function pagePayload(model, filter, now, stopping = new Set(), cleanupOf = () => null, lookOf = () => null) {
   const all = model && Array.isArray(model.cards) ? model.cards : [];
   const shown = filterCards(all, filter);
   const summary = { ...(model && model.summary), shown: shown.length };
@@ -98,6 +106,8 @@ function pagePayload(model, filter, now, stopping = new Set(), cleanupOf = () =>
     // a card whose stop runs offers no second one (Dexter 6, Miguel Y3), and says it is stopping
     actions: c.actions.filter((a) => WIRED_ACTIONS.includes(a) && !(a === 'stop-sessions' && stopping.has(c.key))),
     ...(stopping.has(c.key) ? { stopping: true } : {}),
+    // 2026-12-19 D1, D2: the project's look (app/home-look.js), only when there is one; a read that throws is none
+    ...lookFor(lookOf, c),
   }));
   return { cards, summary, filter: text, empty, now };
 }
@@ -248,9 +258,10 @@ function createHomeController(deps) {
   }
 
   const cleanupOf = (key) => (deps.cleanup && typeof deps.cleanup.linesFor === 'function' ? deps.cleanup.linesFor(key) : null);
+  const lookOf = (card) => (typeof deps.lookOf === 'function' ? deps.lookOf(card) : null);
 
   function publish() {
-    payload = pagePayload(built, filter, now(), stopping, cleanupOf);
+    payload = pagePayload(built, filter, now(), stopping, cleanupOf, lookOf);
     try { push(payload); } catch (err) { log(`[main] home: the push failed: ${err && err.message}`); }
     return payload;
   }
@@ -459,7 +470,7 @@ function createHomeController(deps) {
   function model() {
     if (payload) return payload;
     build();
-    return pagePayload(built, filter, now(), stopping, cleanupOf);
+    return pagePayload(built, filter, now(), stopping, cleanupOf, lookOf);
   }
 
   // Home closed: its filter goes (PR #263 Dexter 1), and the hold stops: no read, no push, no hold until main shows Home again

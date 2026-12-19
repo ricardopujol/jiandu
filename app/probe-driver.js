@@ -18,6 +18,8 @@
  *                         showing it, and its own close; homeNavigate { url } the page tries to leave (the guard must refuse);
  *                         homeField { key, field, value } types into a card's New lane form (H-PR3);
  *                         homeDblClick { key, act } a real double click (input events, not el.click()) on a card's button
+ *                         homeShot { file } a PNG of Home's page written to `file` (a .png); homeMemory: Home's renderer and GPU memory;
+ *                         homeFocus { key, act } keyboard focus on a card's button, and its outline
  * A window command added by PR 3: reader-unsaved { key, path } reports unsaved reader text for a tab without a real edit.
  *
  * Pure but for `net`: the registry, the windows' apis and startProject are handed in, so the routing is tested under plain node.
@@ -30,7 +32,7 @@ const { handleProbeCommand, probeAuthError, probeLineReader } = require('./tab-s
 const TOKEN_MIN = 16;
 // The process's own commands; every other command names a window (or the launch window).
 const APP_COMMANDS = new Set(['windows', 'openProject', 'webContents', 'appLock', 'openWindows', 'home', 'homeClick', 'homeType', 'homeShow', 'homeClose',
-  'homeNavigate', 'homeField', 'homeDblClick']);
+  'homeNavigate', 'homeField', 'homeDblClick', 'homeShot', 'homeMemory', 'homeFocus']);
 
 /**
  * The real path of `p`: junctions, symlinks and 8.3 short names resolved. A folder not made yet (ENOENT) is the real path of its nearest
@@ -97,6 +99,12 @@ function createAppApi({ probePort, token, tempRoot, registry, launchWindow, open
     async homeField(key, field, value) { return home ? home.field(key, field, value) : noHome; },
     // PR #265 Dexter: a REAL double click (OS-level mouse input into the page) on a card's button
     async homeDblClick(key, act) { return home ? home.dblClick(key, act) : noHome; },
+    // 2026-12-19 D1, D2: a PNG of Home's page, for a live look before merge
+    async homeShot(file) { return home ? home.shot(file) : noHome; },
+    // PR #289 Miguel Y1: Home's renderer and the GPU process memory (KB)
+    async homeMemory() { return home ? home.memory() : noHome; },
+    // PR #289 Miguel G1: keyboard focus on a card's button, and its ring
+    async homeFocus(key, act) { return home ? home.focus(key, act) : noHome; },
     // single-instance PR 3: the app lock this process holds ({ owns, file, pid }) and the crash-restore record (parsed, or null)
     async appLock() { return { ok: true, ...(appLock() || { owns: false, file: null, pid: process.pid }) }; },
     async openWindows() { return { ok: true, record: openWindows() }; },

@@ -445,7 +445,7 @@ if (SHELL) {
 // The bridge must be listening BEFORE claude starts, otherwise every matched
 // tool call pays the helper's full connect timeout waiting for a listener that
 // never appears -- strictly worse than not hooking at all.
-const REGISTRY_DIR = process.env.CLAUDE_CUSTOM_REGISTRY || path.join(__dirname, '..', 'registry');
+const { REGISTRY_DIR } = require('./registry-dir');
 // Portraits live with the agents, in the agent-creator repo, not here: they are
 // a property of the agent roster, which more than one project consumes. The
 // forge writes there and the harness reads from there.

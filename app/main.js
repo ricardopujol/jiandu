@@ -138,6 +138,8 @@ const { createResourcesService, parseWarnAt } = require('./resources-service');
 const { createChipStore, watchChip, KEY: CHIP_KEY } = require('../host/chip-store');
 const { createHomeRecord } = require('./home-record');
 const { createHomePaths } = require('./home-paths');
+const { createHomeLooks, readLooksOffThread } = require('./home-look');
+const { REGISTRY_DIR } = require('../host/registry-dir');
 const { createScoreStore } = require('../host/game-scores');
 const { listDeps, hostStopDeps } = require('../host/stop-deps');
 const { stopHost } = require('../host/stop-holder');
@@ -172,6 +174,14 @@ const gameScores = createScoreStore(uiStore);   // #41: the wait games' bests, i
 // and never a UNC or \\?\ path at all. Cleared when the controller's source lists change.
 const homePaths = createHomePaths({ projectOf, exists: (p) => fs.existsSync(p) });
 const homeRecord = createHomeRecord({ store: uiStore, projectOf: homePaths.projectOf, log: (l) => console.log(l) });
+// 2026-12-19 D1, D2: each Home card in its project's colours and still picture (app/home-look.js), read where the project window reads
+// them, over the registry the hosts read (host/registry-dir.js, PR #289 Miguel S2). Read in a worker, never on main (Dexter 5: an
+// offline mapped drive stalls the worker, not the windows); a look that lands asks Home for a sync. Not cleared with the disk facts:
+// a look does not depend on the sessions (Miguel S7). A UNC or \\?\ root is never read (app/home-paths.js isRemote).
+const homeLooks = createHomeLooks({
+  readMany: (items, opts) => readLooksOffThread(items, { ...opts, registryDir: REGISTRY_DIR }),
+  onChange: () => { if (homeWindow.isOpen()) homeController.syncSoon(); },
+});
 const readDim = () => sanitizeDim((uiStore.read(UI_KEY, {}) || {}).unfocusedDim);
 
 // An explicit CLAUDE_CUSTOM_PORT is honoured exactly and never stepped: someone who names a port means that port, and quietly
@@ -549,6 +559,7 @@ const homeController = createHomeController({
   windowless: ({ force } = {}) => homeSessionRows({ fresh: force === true }),
   projectOf: homePaths.projectOf, exists: homePaths.exists, keyOf: normPath, labelOf: (root) => projectLabel(root),
   push: (payload) => homeWindow.send(payload),
+  lookOf: (card) => homeLooks.of(card.key, card.root),
   onSourcesChanged: () => homePaths.clear(),
   visible: () => homeWindow.isOpen() && homeWindow.isVisible(),
   effects: {
@@ -1599,7 +1610,7 @@ function startProbe() {
     appApi: createAppApi({ probePort: PROBE_PORT, token: PROBE_TOKEN, tempRoot: os.tmpdir(), registry, launchWindow, openProject, countWebContents: () => webContents.getAllWebContents().length, portNamed: !!EXPLICIT_PORT,
       appLock: () => ({ owns: ownsAppLock(), file: APP_LOCK.on ? appOwner.fileOf(APP_LOCK.dir) : null, pid: process.pid }),
       openWindows: () => readRecord(OPEN_WINDOWS_FILE),
-      home: homeProbeApi({ homeWindow, showHome }) }),
+      home: homeProbeApi({ homeWindow, showHome, metrics: () => app.getAppMetrics() }) }),
     windowApi: (root) => {
       const pw = root === undefined ? (launchWindow ? registry.get(launchWindow.root) : null) : registry.get(root);
       return pw ? pw.probeApi() : null;
