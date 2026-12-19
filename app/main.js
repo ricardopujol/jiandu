@@ -137,10 +137,9 @@ const taskLogsRoot = path.join(require('os').tmpdir(), 'claude');
 const { createResourcesService, parseWarnAt } = require('./resources-service');
 const { createChipStore, watchChip, KEY: CHIP_KEY } = require('../host/chip-store');
 const { createHomeRecord } = require('./home-record');
-const { createHomePaths, isRemote } = require('./home-paths');
-const { cardLook, createHomeLooks } = require('./home-look');
-const { readLook } = require('../host/style');
-const { resolveTheme } = require('../host/themes');
+const { createHomePaths } = require('./home-paths');
+const { createHomeLooks, readLooksOffThread } = require('./home-look');
+const { REGISTRY_DIR } = require('../host/registry-dir');
 const { createScoreStore } = require('../host/game-scores');
 const { listDeps, hostStopDeps } = require('../host/stop-deps');
 const { stopHost } = require('../host/stop-holder');
@@ -176,12 +175,12 @@ const gameScores = createScoreStore(uiStore);   // #41: the wait games' bests, i
 const homePaths = createHomePaths({ projectOf, exists: (p) => fs.existsSync(p) });
 const homeRecord = createHomeRecord({ store: uiStore, projectOf: homePaths.projectOf, log: (l) => console.log(l) });
 // 2026-12-19 D1, D2: each Home card in its project's colours and still picture (app/home-look.js), read where the project window reads
-// them, over the registry theme the hosts read (host/host.js REGISTRY_DIR). Once per card per LOOK_MAX_AGE_MS, cleared with the disk
-// facts; a UNC or \\?\ root is never read on main (app/home-paths.js isRemote): its card has Home's own colours.
-const THEME_REGISTRY_DIR = process.env.CLAUDE_CUSTOM_REGISTRY || path.join(__dirname, '..', 'registry');
+// them, over the registry the hosts read (host/registry-dir.js, PR #289 Miguel S2). Read in a worker, never on main (Dexter 5: an
+// offline mapped drive stalls the worker, not the windows); a look that lands asks Home for a sync. Not cleared with the disk facts:
+// a look does not depend on the sessions (Miguel S7). A UNC or \\?\ root is never read (app/home-paths.js isRemote).
 const homeLooks = createHomeLooks({
-  read: (root) => (isRemote(root) ? null : cardLook(root, { projectOf: homePaths.projectOf, readLook: (dir) => readLook(dir),
-    resolveTheme: (r) => resolveTheme(r, { registryDir: THEME_REGISTRY_DIR }) })),
+  readMany: (items, opts) => readLooksOffThread(items, { ...opts, registryDir: REGISTRY_DIR }),
+  onChange: () => { if (homeWindow.isOpen()) homeController.syncSoon(); },
 });
 const readDim = () => sanitizeDim((uiStore.read(UI_KEY, {}) || {}).unfocusedDim);
 
@@ -561,7 +560,7 @@ const homeController = createHomeController({
   projectOf: homePaths.projectOf, exists: homePaths.exists, keyOf: normPath, labelOf: (root) => projectLabel(root),
   push: (payload) => homeWindow.send(payload),
   lookOf: (card) => homeLooks.of(card.key, card.root),
-  onSourcesChanged: () => { homePaths.clear(); homeLooks.clear(); },
+  onSourcesChanged: () => homePaths.clear(),
   visible: () => homeWindow.isOpen() && homeWindow.isVisible(),
   effects: {
     // every open takes the one open path (app/open-queue.js -> app/open-project.js): today's launch rules; H4: the project comes forward
@@ -1611,7 +1610,7 @@ function startProbe() {
     appApi: createAppApi({ probePort: PROBE_PORT, token: PROBE_TOKEN, tempRoot: os.tmpdir(), registry, launchWindow, openProject, countWebContents: () => webContents.getAllWebContents().length, portNamed: !!EXPLICIT_PORT,
       appLock: () => ({ owns: ownsAppLock(), file: APP_LOCK.on ? appOwner.fileOf(APP_LOCK.dir) : null, pid: process.pid }),
       openWindows: () => readRecord(OPEN_WINDOWS_FILE),
-      home: homeProbeApi({ homeWindow, showHome }) }),
+      home: homeProbeApi({ homeWindow, showHome, metrics: () => app.getAppMetrics() }) }),
     windowApi: (root) => {
       const pw = root === undefined ? (launchWindow ? registry.get(launchWindow.root) : null) : registry.get(root);
       return pw ? pw.probeApi() : null;

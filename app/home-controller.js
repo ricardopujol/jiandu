@@ -83,6 +83,13 @@ const EMPTY_RECORD = () => ({ projects: [], pins: [], removed: [] });
 
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 
+// the card's `look` field (app/home-look.js), or none: a look that is not an object, or a lookOf that throws, is no look (Miguel S1)
+function lookFor(lookOf, c) {
+  let look = null;
+  try { look = lookOf(c); } catch { look = null; }
+  return isObj(look) ? { look } : {};
+}
+
 function pagePayload(model, filter, now, stopping = new Set(), cleanupOf = () => null, lookOf = () => null) {
   const all = model && Array.isArray(model.cards) ? model.cards : [];
   const shown = filterCards(all, filter);
@@ -100,7 +107,7 @@ function pagePayload(model, filter, now, stopping = new Set(), cleanupOf = () =>
     actions: c.actions.filter((a) => WIRED_ACTIONS.includes(a) && !(a === 'stop-sessions' && stopping.has(c.key))),
     ...(stopping.has(c.key) ? { stopping: true } : {}),
     // 2026-12-19 D1, D2: the project's look (app/home-look.js), only when there is one; a read that throws is none
-    ...(() => { let look = null; try { look = lookOf(c); } catch { look = null; } return isObj(look) ? { look } : {}; })(),
+    ...lookFor(lookOf, c),
   }));
   return { cards, summary, filter: text, empty, now };
 }

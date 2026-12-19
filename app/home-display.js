@@ -11,7 +11,7 @@
  *   summaryText(summary)   "2 open · 1 needs you"
  *   usedText(t, now)       "used 5 min ago", '' for no time (never "0")
  *   clickTarget(el)        { action, key, lane? } for a card's button or lane, else null
- *   start(document, home)  wires the page to the preload's bridge (window.home: onModel, act)
+ *   start(document, home)  wires the page to the preload's bridge (window.home: onModel, act); paints each band's still (loadStill)
  *
  * WRAPPED IN AN IIFE, and that is not style: a page loads its scripts as plain <script> tags sharing ONE global scope (CLAUDE.md, the
  * first trap). One name leaves it: `homeDisplay`.
@@ -115,17 +115,83 @@ function cleanupHtml(c) {
 
 // 2026-12-19 D1, D2: the band across the card's head, in its project's colours (main's `look`: app/home-look.js). A colour is drawn
 // inline only when it is #rrggbb; anything else leaves Home's own (home.html's fallbacks). The picture is a file:/// URL of a known
-// kind or nothing; a video is ONE still frame: muted, paused (no autoplay, no loop), at STILL_AT seconds, so it costs nothing per tick.
+// kind or nothing, and the band never holds it: it holds a canvas (data-still names the still), which start() paints from ONE still
+// frame that loadStill made off the DOM (PR #289 Dexter 1 and 2, Miguel Y1 and Y2). So a video never plays, a GIF, WebP or SVG never
+// animates, and no media element is ever moved through the template's document (which made Chromium load a kept video again).
 const HEX = /^#[0-9a-f]{6}$/i;
 const hexOf = (v) => (typeof v === 'string' && HEX.test(v) ? v.toLowerCase() : null);
-const STILL_AT = 0.1;
-const MAX_DARKNESS = 0.95;           // host/look.js MAX_DARKNESS: the veil is never fully opaque
+const STILL_AT = 0.1;                // the video's still frame, in seconds (a first frame is often black)
+const STILL_W = 640;                 // the still's size: the band (about 330 x 38 CSS px) at 2x, wider than tall as the band is
+const STILL_H = 80;
+const STILL_WAIT_MS = 15000;         // a still that does not come in this long is none
+const MAX_STILLS = 64;               // stills the page keeps (200 KB each); the oldest goes first
+const MAX_KEY = 2048;
+const MAX_DARKNESS = 0.95;           // host/look.js MAX_DARKNESS: the veil is never fully opaque (test/home-display-band.test.js pins it)
 const isDarkness = (d) => typeof d === 'number' && Number.isFinite(d) && d >= 0 && d <= MAX_DARKNESS;
 
+// { kind, url, key } or null. `key` names the still: main's path + mtime + size, so a changed file is a new still; else the URL.
 function bandPicture(look) {
   const p = look.picture;
   if (!p || typeof p !== 'object' || (p.kind !== 'image' && p.kind !== 'video') || typeof p.url !== 'string' || !/^file:\/\/\//.test(p.url)) return null;
-  return p.kind === 'video' ? { tag: 'video', src: `${p.url}#t=${STILL_AT}` } : { tag: 'img', src: p.url };
+  const key = typeof p.key === 'string' && p.key !== '' && p.key.length <= MAX_KEY ? p.key : p.url;
+  return { kind: p.kind, url: p.url, key };
+}
+
+// Where a source of sw x sh goes in a dw x dh still so it fills it, centred, its shape kept (CSS object-fit: cover): [x, y, w, h].
+function coverRect(sw, sh, dw, dh) {
+  const scale = Math.max(dw / sw, dh / sh);
+  const w = sw * scale;
+  const h = sh * scale;
+  return [(dw - w) / 2, (dh - h) / 2, w, h];
+}
+
+// ONE still of a picture or a video, made off the DOM: an <img> or a muted <video> that is never attached, one frame drawn into a
+// STILL_W x STILL_H canvas, then the media let go (src removed; a video's load() with no src frees its decoder) and every listener
+// removed. Resolves the canvas, or null on an error, a missing 2D context, or no answer in `timeoutMs`. A video is drawn once its seek
+// to STILL_AT lands; a picture at its load, so an animated one gives its first frame. `onLoadStart` counts a video's loadstart events.
+function loadStill(doc, pic, { onLoadStart = () => {}, timeoutMs = STILL_WAIT_MS } = {}) {
+  return new Promise((resolve) => {
+    const video = pic.kind === 'video';
+    const m = doc.createElement(video ? 'video' : 'img');
+    const on = [];
+    const listen = (type, fn) => { m.addEventListener(type, fn); on.push([type, fn]); };
+    let done = false;
+    let timer = null;
+    const finish = (draw) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      let still = null;
+      if (draw) {
+        const w = video ? m.videoWidth : m.naturalWidth || STILL_W;
+        const h = video ? m.videoHeight : m.naturalHeight || STILL_H;
+        const canvas = doc.createElement('canvas');
+        canvas.width = STILL_W;
+        canvas.height = STILL_H;
+        let ctx = null;
+        try { ctx = canvas.getContext('2d'); } catch { ctx = null; }
+        if (ctx && w > 0 && h > 0) {
+          try { ctx.drawImage(m, ...coverRect(w, h, STILL_W, STILL_H)); still = canvas; } catch { still = null; }
+        }
+      }
+      for (const [type, fn] of on) m.removeEventListener(type, fn);
+      m.removeAttribute('src');
+      if (video) { try { m.load(); } catch { /* let go all the same */ } }
+      resolve(still);
+    };
+    timer = setTimeout(() => finish(false), timeoutMs);
+    listen('error', () => finish(false));
+    if (video) {
+      m.muted = true;
+      m.setAttribute('preload', 'auto');
+      listen('loadstart', () => onLoadStart());
+      listen('loadeddata', () => { m.currentTime = STILL_AT; });
+      listen('seeked', () => finish(true));
+    } else {
+      listen('load', () => finish(true));
+    }
+    m.src = pic.url;
+  });
 }
 
 function bandHtml(c) {
@@ -134,12 +200,9 @@ function bandHtml(c) {
   const vars = [['--band-bg', hexOf(look.bg)], ['--band-text', hexOf(look.text)], ['--band-accent', hexOf(look.accent)]]
     .filter(([, v]) => v !== null).map(([k, v]) => `${k}:${v}`);
   if (pic && isDarkness(look.darkness)) vars.push(`--band-dark:${look.darkness}`);
-  const media = !pic ? ''
-    : pic.tag === 'video'
-      ? `<video class="band-pic" src="${esc(pic.src)}" muted preload="metadata" tabindex="-1" aria-hidden="true" disablepictureinpicture></video>`
-      : `<img class="band-pic" src="${esc(pic.src)}" alt="" aria-hidden="true">`;
+  const still = pic ? `<canvas class="band-pic" width="${STILL_W}" height="${STILL_H}" data-still="${esc(pic.key)}" aria-hidden="true"></canvas>` : '';
   return `<div class="band${pic ? ' has-pic' : ''}${look.light === true ? ' light' : ''}"${vars.length ? ` style="${vars.join(';')}"` : ''}>`
-    + media
+    + still
     + `<div class="head"><span class="pin-mark" aria-hidden="true"></span><span class="label">${esc(c.label)}</span></div></div>`;
 }
 
@@ -213,7 +276,7 @@ function clickTarget(el) {
 // What a record edit says when main refused it (PR #263 Miguel Y3): "<name> was not removed: <main's reason>."
 const NOT_DONE = { 'remove': 'removed', 'pin': 'pinned', 'unpin': 'unpinned' };
 
-function start(doc, home) {
+function start(doc, home, { loadStill: makeStill = loadStill } = {}) {
   let last = null;
   let first = true;
   const cards = doc.getElementById('cards');
@@ -223,6 +286,44 @@ function start(doc, home) {
   // The page's own state, drawn into every render so a push never drops it: the card asking to stop (H8), the open New lane form
   // with what was typed, and each card's last note.
   const ui = { confirm: null, forms: {}, notes: {} };
+  // The stills, by key (PR #289 Dexter 1): each picture is decoded ONCE, then a push, a filter or a filter clear paints its canvas
+  // from here. `decodes` and `loadstarts` count per key for the probe (verify/probe-home.js reads them off each canvas).
+  const stills = new Map();          // key -> { done, still }
+  const decodes = new Map();         // key -> stills made (1 is right; never dropped, so a reload would show)
+  const loadstarts = new Map();      // key -> a video's loadstart events
+  const bump = (map, key) => map.set(key, (map.get(key) || 0) + 1);
+  function want(pic) {
+    if (stills.has(pic.key)) return;
+    if (stills.size >= MAX_STILLS) stills.delete(stills.keys().next().value);
+    const entry = { done: false, still: null };
+    stills.set(pic.key, entry);
+    bump(decodes, pic.key);
+    Promise.resolve(makeStill(doc, pic, { onLoadStart: () => bump(loadstarts, pic.key) })).then((v) => v, () => null).then((still) => {
+      entry.done = true;
+      entry.still = still || null;
+      paint();
+    });
+  }
+  // every canvas not painted yet whose still is done: drawn from the still, or, with none, its band left its colour (no veil)
+  function paint() {
+    for (const cv of cards.querySelectorAll('canvas.band-pic:not([data-painted])')) {
+      const key = cv.getAttribute('data-still');
+      const entry = stills.get(key);
+      if (!entry || !entry.done) continue;
+      cv.setAttribute('data-decodes', String(decodes.get(key) || 0));
+      cv.setAttribute('data-loadstarts', String(loadstarts.get(key) || 0));
+      let ctx = null;
+      try { ctx = entry.still ? cv.getContext('2d') : null; } catch { ctx = null; }
+      if (ctx) {
+        try { ctx.drawImage(entry.still, 0, 0); } catch { /* left blank under the veil */ }
+        cv.setAttribute('data-painted', '1');
+      } else {
+        cv.setAttribute('data-painted', 'none');
+        const band = cv.closest('.band');
+        if (band) band.classList.remove('has-pic');
+      }
+    }
+  }
   const shownCards = () => (last && Array.isArray(last.cards) && !(typeof last.empty === 'string' && last.empty) ? last.cards : []);
   const cardOf = (key) => shownCards().find((x) => x.key === key) || null;
   const offers = (key, action) => { const c = cardOf(key); return !!c && Array.isArray(c.actions) && c.actions.includes(action); };
@@ -242,6 +343,10 @@ function start(doc, home) {
     prune();
     const list = shownCards();
     if (list.length === 0) { cards.innerHTML = cardsHtml(last, ui); return; }
+    for (const c of list) {
+      const pic = c.look && typeof c.look === 'object' ? bandPicture(c.look) : null;
+      if (pic) want(pic);
+    }
     if (!cards.querySelector('[data-section]')) cards.innerHTML = SECTIONS.map((s) => sectionShell(s, 0, '')).join('');
     const olds = new Map([...cards.querySelectorAll('.card')].map((n) => [n.getAttribute('data-key'), n]));
     // a node that moves between grids is taken out and put back: a real browser drops its focus, so the focus and caret come back
@@ -258,6 +363,7 @@ function start(doc, home) {
     });
     const keep = new Set(placed.flatMap((x) => x.wanted));
     for (const { grid } of placed) for (const n of [...grid.children]) if (!keep.has(n)) n.remove();
+    paint();
     if (focused && focused !== doc.activeElement && focused.isConnected && cards.contains(focused)) {
       focused.focus();
       if (caret) { try { focused.setSelectionRange(caret[0], caret[1], caret[2] || 'none'); } catch { /* not a text field */ } }
@@ -268,10 +374,6 @@ function start(doc, home) {
       const old = olds.get(c.key) || null;
       tpl.innerHTML = cardHtml(c, last.now, ui);
       const fresh = tpl.content.firstElementChild;
-      // D2: the band's picture element is kept while its source is the same, so a video is not loaded and decoded again per push
-      const oldPic = old ? old.querySelector('.band-pic') : null;
-      const newPic = fresh.querySelector('.band-pic');
-      if (oldPic && newPic && oldPic.tagName === newPic.tagName && oldPic.getAttribute('src') === newPic.getAttribute('src')) newPic.replaceWith(oldPic);
       if (old && ui.forms[c.key] && old.querySelector('.lane-form')) {
         // a part new to the kept card goes where a fresh render puts it: before `before` when that is there (PR #270 Miguel G7)
         const swap = (sel, before) => {
@@ -428,7 +530,8 @@ function start(doc, home) {
   doc.getElementById('choose').addEventListener('click', () => home.act({ action: 'choose-folder' }));
 }
 
-const API = { cleanupHtml, cardsHtml, summaryText, usedText, stateText, clickTarget, start, hexOf, STILL_AT };
+const API = { cleanupHtml, cardsHtml, summaryText, usedText, stateText, clickTarget, start, hexOf, coverRect, loadStill, STILL_AT, STILL_W, STILL_H,
+  MAX_STILLS, MAX_DARKNESS };
 
 if (typeof module !== 'undefined' && module.exports) module.exports = API;
 else {

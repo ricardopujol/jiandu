@@ -2857,6 +2857,7 @@ async function handleProbeCommand(line, api, expectedToken) {
       case 'homeShot':
         if (typeof cmd.file !== 'string' || !cmd.file) return { ok: false, error: 'homeShot needs a file' };
         return await api.homeShot(cmd.file);
+      case 'homeMemory': return await api.homeMemory();
       case 'reader-unsaved':
         if (typeof cmd.key !== 'string' || !cmd.key || typeof cmd.path !== 'string' || !cmd.path) return { ok: false, error: 'reader-unsaved needs a key and a path' };
         return await api.readerUnsaved(cmd.key, cmd.path);

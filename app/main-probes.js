@@ -6,7 +6,7 @@
  *   capture(wc, file)                 a page's PNG, retried while capturePage answers empty, checked on disk; returns its size
  *   stripFileFor(file)                <name>.png -> <name>.strip.png
  *   startVaultProbe({ value, secretsOf, readClipboard })   the vault probe, 2.5 s after the call
- *   homeProbeApi({ homeWindow, showHome })                   the Home probe's reach (verify/probe-home.js)
+ *   homeProbeApi({ homeWindow, showHome, metrics })          the Home probe's reach (verify/probe-home.js, verify/probe-home-memory.js)
  *
  * No Electron here: what it touches is handed in, so this loads under plain node.
  */
@@ -74,7 +74,7 @@ function startVaultProbe({ value, secretsOf, readClipboard }) {
 }
 
 // The Home probe's reach (only with the probe driver's port and token): the window's state, and a real click or typing in its page.
-function homeProbeApi({ homeWindow, showHome }) {
+function homeProbeApi({ homeWindow, showHome, metrics = () => [] }) {
   const page = async (js) => { const w = homeWindow.win(); return w ? w.webContents.executeJavaScript(js) : null; };
   return {
     async state() {
@@ -86,13 +86,14 @@ function homeProbeApi({ homeWindow, showHome }) {
         band: (() => { const b = c.querySelector('.band'); if (!b) return null; const s = getComputedStyle(b); const p = b.querySelector('.band-pic');
           return { bg: s.backgroundColor, text: getComputedStyle(b.querySelector('.label')).color, accent: s.borderBottomColor,
             height: b.getBoundingClientRect().height, veil: getComputedStyle(b, '::after').opacity, pic: p ? p.tagName.toLowerCase() : null,
-            picShown: !p ? null : p.tagName === 'IMG' ? p.complete && p.naturalWidth > 0 : p.readyState >= 2,
-            paused: p && p.tagName === 'VIDEO' ? p.paused : null }; })(),
+            picShown: p ? p.getAttribute('data-painted') === '1' : null, decodes: p ? Number(p.getAttribute('data-decodes')) : null,
+            loadstarts: p ? Number(p.getAttribute('data-loadstarts')) : null }; })(),
         cleanup: [...c.querySelectorAll('.cleanup-line, .spike-question')].map((n) => n.textContent) })),
         heads: [...document.querySelectorAll('[data-section]:not([hidden]) .section-head')].map((h) => h.textContent),
         summary: document.getElementById('summary').textContent,
         empty: (document.querySelector('.empty') || {}).textContent || null, notice: document.getElementById('notice').textContent,
-        filter: document.getElementById('filter').value, url: location.href, homeDisplay: typeof window.homeDisplay })`) : null;
+        filter: document.getElementById('filter').value, url: location.href, homeDisplay: typeof window.homeDisplay,
+        media: document.querySelectorAll('img, video').length })`) : null;
       return { open: homeWindow.isOpen(), visible: homeWindow.isVisible(), focused: !!w && w.isFocused(), bounds: w ? w.getBounds() : null, dom };
     },
     // a real click on the card's button (`act` is its data-act), as a person would make it
@@ -139,6 +140,15 @@ function homeProbeApi({ homeWindow, showHome }) {
     },
     // Home's own close, as its close button makes it (H5: with no window left, Jiandu quits)
     async close() { const w = homeWindow.win(); if (!w) return { ok: false, error: 'Home is not open' }; w.close(); return { ok: true }; },
+    // PR #289 Miguel Y1: Home's memory, from the app metrics (KB): its renderer, and the GPU process where video decoders live
+    async memory() {
+      const w = homeWindow.win();
+      if (!w) return { ok: false, error: 'Home is not open' };
+      const pid = w.webContents.getOSProcessId();
+      const all = metrics() || [];
+      const kb = (m) => (m ? { pid: m.pid, workingSetKB: m.memory.workingSetSize, privateKB: m.memory.privateBytes } : null);
+      return { ok: true, home: kb(all.find((m) => m.pid === pid)), gpu: kb(all.find((m) => m.type === 'GPU')) };
+    },
     // 2026-12-19 D1, D2: a picture of Home's page for a live look (capture: retried while empty, checked on disk)
     async shot(file) {
       if (typeof file !== 'string' || !/\.png$/i.test(file)) return { ok: false, error: 'homeShot needs a .png file' };

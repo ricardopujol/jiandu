@@ -107,3 +107,19 @@ test('homeProbeApi.shot: a PNG of Home\'s page written to a .png file; refused w
   assert.deepStrictEqual(await api.shot(path.join(path.dirname(file), 'home.txt')), { ok: false, error: 'homeShot needs a .png file' });
   assert.deepStrictEqual(await api.shot(5), { ok: false, error: 'homeShot needs a .png file' });
 });
+
+// PR #289 Miguel Y1: Home's memory, measured (verify/probe-home-memory.js): its renderer and the GPU process (where video decoders live)
+test('homeProbeApi.memory: Home\'s renderer and the GPU process from the app metrics, in KB; no Home says so', async () => {
+  const none = homeProbeApi({ homeWindow: { win: () => null }, showHome: () => {}, metrics: () => [] });
+  assert.deepStrictEqual(await none.memory(), { ok: false, error: 'Home is not open' });
+  const win = { webContents: { getOSProcessId: () => 42 } };
+  const metrics = () => [
+    { pid: 7, type: 'Browser', memory: { workingSetSize: 1, privateBytes: 2 } },
+    { pid: 42, type: 'Tab', memory: { workingSetSize: 90000, privateBytes: 70000 } },
+    { pid: 9, type: 'GPU', memory: { workingSetSize: 300000, privateBytes: 250000 } },
+  ];
+  const api = homeProbeApi({ homeWindow: { win: () => win }, showHome: () => {}, metrics });
+  assert.deepStrictEqual(await api.memory(), { ok: true, home: { pid: 42, workingSetKB: 90000, privateKB: 70000 }, gpu: { pid: 9, workingSetKB: 300000, privateKB: 250000 } });
+  const noGpu = homeProbeApi({ homeWindow: { win: () => win }, showHome: () => {}, metrics: () => metrics().slice(0, 2) });
+  assert.deepStrictEqual((await noGpu.memory()).gpu, null);
+});

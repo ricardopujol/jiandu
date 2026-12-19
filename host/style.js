@@ -571,4 +571,6 @@ module.exports = {
   // the branch ledger (host/git-tree-service.js) lives in the same folder, behind the same ignore,
   // and refuses a linked folder the same way
   ensureLookDir, lookDirState,
+  // a file's first bytes, for a signature check (app/home-look.js checks a background copy as setBackground checks a source)
+  readHead,
 };
