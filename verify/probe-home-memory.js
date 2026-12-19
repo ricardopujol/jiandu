@@ -126,7 +126,7 @@ async function main() {
   const shown = await waitFor(async () => { const h = await command(app, { cmd: 'home' }); return h && h.ok && h.dom && h.dom.cards.length >= CARDS ? h : null; }, 60000);
   if (!shown) { console.log('FAIL  Home did not show 12 cards'); return 1; }
   await sleep(SETTLE_MS);
-  const media = async () => command(app, { cmd: 'home' }).then((h) => (h && h.dom ? h.dom.cards.map((c) => (c.band ? c.band.pic : null)) : null));
+  const media = async () => command(app, { cmd: 'home' }).then((h) => (h && h.dom ? h.dom.cards.map((c) => (c.pic ? (c.pic.shown ? 'still' : 'unpainted') : null)) : null));
   const first = await command(app, { cmd: 'homeMemory' });
   console.log(`settled:       ${JSON.stringify(first)}  band media: ${JSON.stringify(await media())}`);
   for (const text of ['video', '', 'video-0', '']) { await command(app, { cmd: 'homeType', text }); await sleep(1000); }

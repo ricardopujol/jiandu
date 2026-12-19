@@ -2,8 +2,8 @@
 /**
  * app/home-display.js, the card's colour band (decided 2026-12-19: D1 a band across the card's head in the project's app colour, its
  * name in the text colour, a 3 px line in the accent colour; D2 a still picture of the project's own background in the band, under
- * its veil). Every colour is drawn inline only when it is #rrggbb; anything else leaves Home's own colour. A video never plays: the band
- * holds a canvas painted from one still (PR #289 Dexter 1 and 2).
+ * its veil). Every colour is drawn inline only when it is #rrggbb; anything else leaves Home's own colour. A video never plays: the card's
+ * body holds a canvas painted from one still (PR #289 Dexter 1 and 2; D3 moved the picture from the band to the body).
  */
 const test = require('node:test');
 const assert = require('node:assert');
@@ -56,55 +56,72 @@ test('the hex guard: only #rrggbb is drawn; anything else leaves that colour to 
   assert.strictEqual(one(card({ look: 'not an object' })).querySelector('.band').getAttribute('style'), null);
 });
 
-// PR #289 Dexter 1 and 2, Miguel Y1 and Y2: the band never holds a media element. It holds a canvas, painted from ONE still that the
-// page decoded off the DOM, once per picture (its key: path + mtime + size), and then let go of. So a video never plays, a GIF, WebP or
-// SVG never animates, and a push never loads the media again.
+// D3 (Ricardo, 2026-12-19, after the first PNG; replaces the picture part of D2): the band is the plain app colour, and the still
+// moves to the card's BODY, under the project's veil. PR #289 Dexter 1 and 2, Miguel Y1 and Y2 still hold: no media element in the page.
+// The body holds a canvas, painted from ONE still that the page decoded off the DOM, once per picture (its key: path + mtime + size),
+// and then let go of. So a video never plays, a GIF, WebP or SVG never animates, and a push never loads the media again.
 const IMG = { kind: 'image', url: 'file:///C:/p/viral/dev/.claude-custom/background.png?v=2026-12-01', key: 'file:///C:/p/viral/dev/.claude-custom/background.png?v=2026-12-01|1766140000000|5120' };
 const VID = { kind: 'video', url: 'file:///C:/p/viral/dev/.claude-custom/background.mp4', key: 'file:///C:/p/viral/dev/.claude-custom/background.mp4|1766140000000|204800' };
 
-test('a picture: a canvas for its still in the band, under the veil at the look\'s darkness; no media element, no URL in the page', () => {
+test('D3, a picture card: the band stays plain; the still is a canvas layer behind the body, under the veil; no media, no URL', () => {
   for (const picture of [IMG, VID]) {
     const html = D.cardsHtml(payload([card({ look: { ...LOOK, picture } })]));
     const doc = new JSDOM(`<div id="cards">${html}</div>`).window.document;
-    const band = doc.querySelector('.band');
-    assert.ok(band.classList.contains('has-pic'));
-    assert.match(band.getAttribute('style'), /--band-dark:0\.6$/);
-    const pic = band.querySelector('canvas.band-pic');
-    assert.ok(pic, picture.kind);
-    assert.strictEqual(pic.getAttribute('data-still'), picture.key);
-    assert.strictEqual(pic.getAttribute('width'), String(D.STILL_W));
-    assert.strictEqual(pic.getAttribute('height'), String(D.STILL_H));
-    assert.strictEqual(pic.getAttribute('aria-hidden'), 'true');
+    const c = doc.querySelector('.card');
+    const band = c.querySelector('.band');
+    assert.strictEqual(band.getAttribute('style'), '--band-bg:#11360c;--band-text:#e8f0e0;--band-accent:#f0c040', 'the band: its colours only');
+    assert.strictEqual(band.querySelector('canvas'), null, 'no picture in the band');
+    assert.ok(!band.classList.contains('has-pic'));
+    assert.ok(c.classList.contains('has-pic'), picture.kind);
+    assert.strictEqual(c.getAttribute('style'), '--card-bg:#11360c;--card-text:#e8f0e0;--card-dark:0.6', 'the body\'s veil and words');
+    const layer = c.querySelector(':scope > .card-pic');
+    assert.ok(layer);
+    assert.strictEqual(c.children[1], layer, 'right after the band, before the body\'s words');
+    assert.strictEqual(layer.getAttribute('aria-hidden'), 'true');
+    const still = layer.querySelector('canvas.still');
+    assert.strictEqual(still.getAttribute('data-still'), picture.key);
+    assert.ok(c.querySelector(':scope > .root'), 'the body\'s words are where they were');
     assert.strictEqual(doc.querySelector('img, video'), null, 'no media element in the card');
     assert.doesNotMatch(html, /file:\/\/\/C:\/p\/viral\/dev\/\.claude-custom\/background\.[a-z]+(\?v=[^|"]*)?"/, 'the URL is not a src anywhere');
   }
 });
 
-test('a picture with no usable key is keyed by its URL (still one decode per picture)', () => {
-  const doc = one(card({ look: { ...LOOK, picture: { kind: 'image', url: 'file:///C:/a.png' } } }));
-  assert.strictEqual(doc.querySelector('canvas.band-pic').getAttribute('data-still'), 'file:///C:/a.png');
-  const long = one(card({ look: { ...LOOK, picture: { kind: 'image', url: 'file:///C:/a.png', key: 'k'.repeat(5000) } } }));
-  assert.strictEqual(long.querySelector('canvas.band-pic').getAttribute('data-still'), 'file:///C:/a.png');
+test('D3, Q8: a card with no picture keeps today\'s dark Home body: no layer, no body colours', () => {
+  const doc = one(card({ look: LOOK }));
+  const c = doc.querySelector('.card');
+  assert.strictEqual(c.querySelector('.card-pic'), null);
+  assert.ok(!c.classList.contains('has-pic'));
+  assert.strictEqual(c.getAttribute('style'), null);
 });
 
-test('a light look: the band says so, so its veil is white as the window\'s', () => {
+test('a picture with no usable key is keyed by its URL (still one decode per picture)', () => {
+  const doc = one(card({ look: { ...LOOK, picture: { kind: 'image', url: 'file:///C:/a.png' } } }));
+  assert.strictEqual(doc.querySelector('canvas.still').getAttribute('data-still'), 'file:///C:/a.png');
+  const long = one(card({ look: { ...LOOK, picture: { kind: 'image', url: 'file:///C:/a.png', key: 'k'.repeat(5000) } } }));
+  assert.strictEqual(long.querySelector('canvas.still').getAttribute('data-still'), 'file:///C:/a.png');
+});
+
+test('a light look with a picture: the card says so, so its veil is white as the window\'s; the band never carries it', () => {
   const doc = one(card({ look: { ...LOOK, light: true, picture: { kind: 'image', url: 'file:///C:/a.png' } } }));
-  assert.ok(doc.querySelector('.band').classList.contains('light'));
-  assert.ok(!one(card({ look: LOOK })).querySelector('.band').classList.contains('light'));
+  assert.ok(doc.querySelector('.card').classList.contains('pic-light'));
+  assert.ok(!doc.querySelector('.band').classList.contains('light'));
+  assert.ok(!one(card({ look: { ...LOOK, light: true } })).querySelector('.card').classList.contains('pic-light'), 'no picture: no veil');
 });
 
 test('a picture is drawn only from a file:/// URL of a known kind; a darkness out of range is not drawn (the CSS default)', () => {
   for (const picture of [{ kind: 'image', url: 'https://x/y.png' }, { kind: 'image', url: 'javascript:alert(1)' }, { kind: 'image', url: '' },
     { kind: 'audio', url: 'file:///C:/a.png' }, { kind: 'image' }, 'file:///C:/a.png']) {
     const doc = one(card({ look: { ...LOOK, picture } }));
-    assert.strictEqual(doc.querySelector('.band-pic'), null, JSON.stringify(picture));
-    assert.ok(!doc.querySelector('.band').classList.contains('has-pic'));
+    assert.strictEqual(doc.querySelector('.card-pic'), null, JSON.stringify(picture));
+    assert.ok(!doc.querySelector('.card').classList.contains('has-pic'));
   }
   for (const darkness of [null, '0.5', -0.1, 1.2, NaN]) {
     const doc = one(card({ look: { ...LOOK, darkness, picture: { kind: 'image', url: 'file:///C:/a.png' } } }));
-    assert.doesNotMatch(doc.querySelector('.band').getAttribute('style'), /--band-dark/, String(darkness));
-    assert.ok(doc.querySelector('.band-pic'), 'the picture still shows');
+    assert.doesNotMatch(doc.querySelector('.card').getAttribute('style'), /--card-dark/, String(darkness));
+    assert.ok(doc.querySelector('.card-pic canvas.still'), 'the picture still shows');
   }
+  const odd = one(card({ look: { bg: 'red', text: 5, darkness: 0.2, picture: { kind: 'image', url: 'file:///C:/a.png' } } }));
+  assert.strictEqual(odd.querySelector('.card').getAttribute('style'), '--card-dark:0.2', 'a colour that is not #rrggbb is not drawn');
 });
 
 test('a picture key is escaped into its attribute', () => {
@@ -113,10 +130,13 @@ test('a picture key is escaped into its attribute', () => {
   assert.match(html, /data-still="k&quot;&gt;&lt;script&gt;x&lt;\/script&gt;"/);
 });
 
-test('coverRect: the source fills the still, centred, its shape kept (the band\'s object-fit: cover)', () => {
-  assert.deepStrictEqual(D.coverRect(1920, 1080, 640, 80), [0, -140, 640, 360]);
-  assert.deepStrictEqual(D.coverRect(100, 100, 640, 80), [0, -280, 640, 640]);
-  assert.deepStrictEqual(D.coverRect(6400, 400, 640, 80), [-320, 0, 1280, 80]);
+test('stillSize: the whole frame, its shape kept, at most STILL_MAX on its long side, never enlarged (the body crops it: cover)', () => {
+  assert.deepStrictEqual(D.stillSize(1920, 1080), [640, 360]);
+  assert.deepStrictEqual(D.stillSize(1080, 1920), [360, 640]);
+  assert.deepStrictEqual(D.stillSize(300, 150), [300, 150]);
+  assert.deepStrictEqual(D.stillSize(100, 40000), [2, 640]);
+  assert.deepStrictEqual(D.stillSize(10, 40000), [1, 640], 'never 0 wide');
+  assert.strictEqual(D.STILL_MAX, 640);
 });
 
 // A media element made off the DOM, that the test drives: its listeners, its src, its load() and its time are all seen
@@ -147,7 +167,7 @@ function fakeDoc() {
   };
 }
 
-test('loadStill, a video: loaded off the DOM, seeked to STILL_AT, ONE frame drawn, then the media is let go (no src, load(), no listeners)', async () => {
+test('loadStill, a video: loaded off the DOM, seeked to STILL_AT, ONE whole frame drawn, then the media is let go (no src, load(), no listeners)', async () => {
   const doc = fakeDoc();
   let starts = 0;
   const p = D.loadStill(doc, { kind: 'video', url: 'file:///C:/v.webm' }, { onLoadStart: () => { starts += 1; }, timeoutMs: 5000 });
@@ -161,9 +181,8 @@ test('loadStill, a video: loaded off the DOM, seeked to STILL_AT, ONE frame draw
   v.fire('seeked');
   const still = await p;
   assert.strictEqual(still.tag, 'canvas');
-  assert.strictEqual(still.width, D.STILL_W);
-  assert.strictEqual(still.height, D.STILL_H);
-  assert.deepStrictEqual(doc.draws, [[v, ...D.coverRect(1920, 1080, D.STILL_W, D.STILL_H)]]);
+  assert.deepStrictEqual([still.width, still.height], [640, 360]);
+  assert.deepStrictEqual(doc.draws, [[v, 0, 0, 640, 360]]);
   assert.strictEqual(starts, 1);
   assert.strictEqual(v.attrs.src, undefined, 'the src is removed');
   assert.strictEqual(v.loads, 1, 'load() with no src lets the decoder go');
@@ -179,8 +198,8 @@ test('loadStill, a picture (a GIF, WebP or SVG too): its first frame drawn once,
   assert.strictEqual(img.attrs.src, 'file:///C:/a.gif');
   img.fire('load');
   const still = await p;
-  assert.ok(still);
-  assert.deepStrictEqual(doc.draws, [[img, ...D.coverRect(300, 150, D.STILL_W, D.STILL_H)]]);
+  assert.deepStrictEqual([still.width, still.height], [300, 150]);
+  assert.deepStrictEqual(doc.draws, [[img, 0, 0, 300, 150]]);
   assert.strictEqual(img.attrs.src, undefined);
   assert.strictEqual(img.listening(), 0);
 });
@@ -209,11 +228,11 @@ test('loadStill: an error or no answer in time gives no still, and the media is 
 function livePage() {
   const html = fs.readFileSync(path.join(__dirname, '..', 'app', 'home.html'), 'utf8').replace(/<script[^>]*><\/script>/g, '');
   const dom = new JSDOM(html, { runScripts: 'outside-only' });
-  const page = { dom, onModel: null, loads: [], paints: [] };
+  const page = { dom, onModel: null, loads: [], paints: [], acts: [] };
   dom.window.eval(fs.readFileSync(path.join(__dirname, '..', 'app', 'home-display.js'), 'utf8'));
   dom.window.HTMLCanvasElement.prototype.getContext = function getContext() { const cv = this; return { drawImage: (src) => page.paints.push([cv, src]) }; };
-  dom.window.home = { onModel: (fn) => { page.onModel = fn; }, act: () => Promise.resolve({ ok: true }) };
-  const master = (key) => ({ master: key });
+  dom.window.home = { onModel: (fn) => { page.onModel = fn; }, act: (a) => { page.acts.push(a); return Promise.resolve({ ok: true }); } };
+  const master = (key) => ({ master: key, width: 640, height: 360 });
   page.answer = (v) => { page.next = v; };
   dom.window.homeDisplay.start(dom.window.document, dom.window.home, {
     loadStill: (d, pic) => { page.loads.push(pic.key); return Promise.resolve(page.next === undefined ? master(pic.key) : page.next); },
@@ -230,9 +249,12 @@ test('the page decodes each still once: three pushes and a filter clear reuse it
   p.onModel(two());
   await tick();
   assert.deepStrictEqual(p.loads, [VID.key, other.key]);
-  const painted = [...doc.querySelectorAll('canvas.band-pic')];
+  const painted = [...doc.querySelectorAll('.card-pic canvas.still')];
   assert.strictEqual(painted.length, 2);
-  for (const cv of painted) assert.strictEqual(cv.getAttribute('data-painted'), '1');
+  for (const cv of painted) {
+    assert.strictEqual(cv.getAttribute('data-painted'), '1');
+    assert.deepStrictEqual([cv.width, cv.height], [640, 360], 'the canvas takes the still\'s own size; CSS cover fits it to the body');
+  }
   assert.deepStrictEqual(p.paints.map(([cv, src]) => [cv.getAttribute('data-still'), src.master]), [[VID.key, VID.key], [other.key, other.key]]);
   for (let i = 0; i < 3; i++) { p.onModel(two({ state: i % 2 ? 'open' : 'closed' })); await tick(); }
   p.onModel(payload([card({ key: 'c:\\q', root: 'C:\\q', label: 'q', look: { ...LOOK, picture: other } })]));   // a filter hides one
@@ -240,7 +262,7 @@ test('the page decodes each still once: three pushes and a filter clear reuse it
   p.onModel(two());                                                                                                  // and clears
   await tick();
   assert.deepStrictEqual(p.loads, [VID.key, other.key], 'still one decode per picture');
-  for (const cv of doc.querySelectorAll('canvas.band-pic')) {
+  for (const cv of doc.querySelectorAll('canvas.still')) {
     assert.strictEqual(cv.getAttribute('data-painted'), '1');
     assert.strictEqual(cv.getAttribute('data-decodes'), '1');
   }
@@ -250,19 +272,41 @@ test('the page decodes each still once: three pushes and a filter clear reuse it
   assert.strictEqual(p.loads.length, 3, 'a new mtime or size is a new still');
 });
 
-test('the page: a still that cannot be made leaves the band its colour (no veil over nothing), and is not tried again per push', async () => {
+test('the page: a card whose body grows (its New lane form opens) keeps its still, repainted from the kept one, never decoded again', async () => {
+  const p = livePage();
+  const doc = p.dom.window.document;
+  const c = card({ actions: ['open', 'new-lane'], look: { ...LOOK, picture: VID } });
+  p.onModel(payload([c]));
+  await tick();
+  doc.querySelector('[data-act="new-lane"]').click();
+  await tick();
+  assert.ok(doc.querySelector('.lane-form'), 'the form is open: the body is taller');
+  let still = doc.querySelector('.card-pic canvas.still');
+  assert.strictEqual(still.getAttribute('data-painted'), '1');
+  p.onModel(payload([{ ...c, state: 'open', look: { ...LOOK, darkness: 0.3, picture: VID } }]));   // a push while the form is open
+  await tick();
+  const kept = doc.querySelector('.card');
+  assert.ok(kept.querySelector('.lane-form'), 'the form (and its card) is kept');
+  still = kept.querySelector('.card-pic canvas.still');
+  assert.strictEqual(still.getAttribute('data-painted'), '1');
+  assert.ok(kept.classList.contains('has-pic'));
+  assert.match(kept.getAttribute('style'), /--card-dark:0\.3$/, 'the kept card follows the push\'s veil');
+  assert.deepStrictEqual(p.loads, [VID.key], 'one decode');
+});
+
+test('the page: a still that cannot be made leaves the card Home\'s dark body (no veil over nothing), and is not tried again per push', async () => {
   const p = livePage();
   const doc = p.dom.window.document;
   p.answer(null);
   p.onModel(payload([card({ look: { ...LOOK, picture: IMG } })]));
   await tick();
-  const band = doc.querySelector('.band');
-  assert.ok(!band.classList.contains('has-pic'));
-  assert.strictEqual(band.querySelector('canvas.band-pic').getAttribute('data-painted'), 'none');
+  const c = doc.querySelector('.card');
+  assert.ok(!c.classList.contains('has-pic'));
+  assert.strictEqual(c.querySelector('canvas.still').getAttribute('data-painted'), 'none');
   p.onModel(payload([card({ state: 'open', actions: ['go-to'], look: { ...LOOK, picture: IMG } })]));
   await tick();
   assert.strictEqual(p.loads.length, 1);
-  assert.ok(!doc.querySelector('.band').classList.contains('has-pic'));
+  assert.ok(!doc.querySelector('.card').classList.contains('has-pic'));
 });
 
 test('the page keeps at most MAX_STILLS stills; the oldest goes first', async () => {
@@ -277,6 +321,27 @@ test('the page keeps at most MAX_STILLS stills; the oldest goes first', async ()
   p.onModel(payload([many[D.MAX_STILLS]]));
   await tick();
   assert.strictEqual(p.loads.length, D.MAX_STILLS + 2, 'the newest is kept');
+});
+
+// D3 and Q7 (Claude's reading, for Ricardo to check): on a picture card the body's words take the project's text colour (a dim mix for
+// the path, "used" and the note), and its buttons and lane chips a background that reads on the veil. "needs you" keeps Home's amber.
+test('home.html, D3: the still layer sits behind the body, takes no click, fills the card (cover); picture cards\' words and buttons read on it', () => {
+  const css = fs.readFileSync(path.join(__dirname, '..', 'app', 'home.html'), 'utf8');
+  const rule = (sel) => { const m = new RegExp(`(^|\\n)\\s*${sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\{([^}]*)\\}`).exec(css); return m ? m[2] : null; };
+  assert.match(rule('.card .card-pic'), /position: absolute; inset: 0;.*pointer-events: none/s);
+  assert.match(rule('.card .card-pic .still'), /width: 100%; height: 100%; object-fit: cover/);
+  assert.match(rule('.card .card-pic::after'), /color-mix\(in srgb, var\(--card-bg, var\(--bg\)\) 25%, #000\); opacity: var\(--card-dark, 0\.5\)/);
+  assert.match(rule('.card.pic-light .card-pic::after'), /color-mix\(in srgb, var\(--card-bg, var\(--bg\)\) 25%, #fff\)/);
+  assert.match(rule('.card:not(.has-pic) .card-pic'), /display: none/);
+  assert.match(rule('.card.has-pic > :not(.card-pic)'), /position: relative; z-index: 1/);
+  assert.match(rule('.card.has-pic'), /color: var\(--card-text, var\(--text\)\)/);
+  assert.match(rule('.card.has-pic .root, .card.has-pic .used, .card.has-pic .card-note'), /color-mix\(in srgb, var\(--card-text, var\(--text\)\) 70%, transparent\)/);
+  assert.match(rule('.card.has-pic button'), /background: color-mix\(in srgb, var\(--card-bg, var\(--bg\)\) 60%, transparent\);.*border-color: color-mix\(in srgb, var\(--card-text, var\(--text\)\) 35%, transparent\)/s);
+  assert.match(rule('.card.has-pic .lane.needs'), /border-color: var\(--accent\); color: var\(--accent\)/, 'a lane that needs you stays amber');
+  assert.match(rule('.card.has-pic button.danger'), /border-color: var\(--bad\); color: var\(--bad\)/);
+  assert.match(rule('.card.needs'), /border-color: var\(--accent\)/, 'the "needs you" border is untouched');
+  assert.strictEqual(rule('.card .band-pic'), null, 'no picture rule left on the band');
+  assert.doesNotMatch(css, /\.band\.has-pic/);
 });
 
 test('home.html: the CSP lets the page load a picture or a video from a file: URL, and nothing wider', () => {

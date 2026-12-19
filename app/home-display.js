@@ -5,7 +5,7 @@
  * says what was clicked.
  *
  *   cardsHtml(payload, ui) the cards (or the empty-state line), every string escaped: a folder may be named anything. Each card's
- *                          head is a band in its project's colours and still picture (`look`, 2026-12-19 D1 and D2: bandHtml). `ui` is the
+ *                          head is a band in its project's colours, its body the project's still picture (`look`, 2026-12-19 D1, D3). `ui` is the
  *                          page's own state (H-PR3): the card asking "Stop 2 sessions in viral? Stop / Cancel" (H8, no popup), the
  *                          open New lane form (a type prefix and a name), and each card's last note ("Stopped 2 sessions.")
  *   summaryText(summary)   "2 open · 1 needs you"
@@ -113,40 +113,42 @@ function cleanupHtml(c) {
   return all.length === 0 ? '' : `<div class="cleanup">${all.join('')}</div>`;
 }
 
-// 2026-12-19 D1, D2: the band across the card's head, in its project's colours (main's `look`: app/home-look.js). A colour is drawn
+// 2026-12-19 D1: the band across the card's head, in its project's colours (main's `look`: app/home-look.js); D3 (replacing D2's
+// picture part): the band is the plain app colour, and the project's picture fills the card's BODY under its veil. A colour is drawn
 // inline only when it is #rrggbb; anything else leaves Home's own (home.html's fallbacks). The picture is a file:/// URL of a known
-// kind or nothing, and the band never holds it: it holds a canvas (data-still names the still), which start() paints from ONE still
-// frame that loadStill made off the DOM (PR #289 Dexter 1 and 2, Miguel Y1 and Y2). So a video never plays, a GIF, WebP or SVG never
-// animates, and no media element is ever moved through the template's document (which made Chromium load a kept video again).
+// kind or nothing, and the card never holds it: it holds a canvas (data-still names the still) in a layer behind the body, which
+// start() paints from ONE still frame that loadStill made off the DOM (PR #289 Dexter 1 and 2, Miguel Y1 and Y2). So a video never
+// plays, a GIF, WebP or SVG never animates, and no media element is ever moved through the template's document (which made Chromium
+// load a kept video again). The still keeps the whole frame; CSS (object-fit: cover) fits it to the body at any height, so a body that
+// grows (a form, cleanup lines) needs no new still.
 const HEX = /^#[0-9a-f]{6}$/i;
 const hexOf = (v) => (typeof v === 'string' && HEX.test(v) ? v.toLowerCase() : null);
 const STILL_AT = 0.1;                // the video's still frame, in seconds (a first frame is often black)
-const STILL_W = 640;                 // the still's size: the band (about 330 x 38 CSS px) at 2x, wider than tall as the band is
-const STILL_H = 80;
+const STILL_MAX = 640;               // the still's long side at most (a card body is about 330 CSS px wide: 2x); never enlarged
+const STILL_FALLBACK = [640, 360];   // a picture with no size of its own (an SVG with only a viewBox)
 const STILL_WAIT_MS = 15000;         // a still that does not come in this long is none
-const MAX_STILLS = 64;               // stills the page keeps (200 KB each); the oldest goes first
+const MAX_STILLS = 32;               // stills the page keeps (up to 0.9 MB each); the oldest goes first
 const MAX_KEY = 2048;
 const MAX_DARKNESS = 0.95;           // host/look.js MAX_DARKNESS: the veil is never fully opaque (test/home-display-band.test.js pins it)
 const isDarkness = (d) => typeof d === 'number' && Number.isFinite(d) && d >= 0 && d <= MAX_DARKNESS;
+const lookOfCard = (c) => (c.look && typeof c.look === 'object' && !Array.isArray(c.look) ? c.look : {});
 
 // { kind, url, key } or null. `key` names the still: main's path + mtime + size, so a changed file is a new still; else the URL.
-function bandPicture(look) {
+function cardPicture(look) {
   const p = look.picture;
   if (!p || typeof p !== 'object' || (p.kind !== 'image' && p.kind !== 'video') || typeof p.url !== 'string' || !/^file:\/\/\//.test(p.url)) return null;
   const key = typeof p.key === 'string' && p.key !== '' && p.key.length <= MAX_KEY ? p.key : p.url;
   return { kind: p.kind, url: p.url, key };
 }
 
-// Where a source of sw x sh goes in a dw x dh still so it fills it, centred, its shape kept (CSS object-fit: cover): [x, y, w, h].
-function coverRect(sw, sh, dw, dh) {
-  const scale = Math.max(dw / sw, dh / sh);
-  const w = sw * scale;
-  const h = sh * scale;
-  return [(dw - w) / 2, (dh - h) / 2, w, h];
+// The still's size for a sw x sh source: the whole frame, its shape kept, its long side at most STILL_MAX, never enlarged: [w, h].
+function stillSize(sw, sh) {
+  const scale = Math.min(1, STILL_MAX / Math.max(sw, sh));
+  return [Math.max(1, Math.round(sw * scale)), Math.max(1, Math.round(sh * scale))];
 }
 
-// ONE still of a picture or a video, made off the DOM: an <img> or a muted <video> that is never attached, one frame drawn into a
-// STILL_W x STILL_H canvas, then the media let go (src removed; a video's load() with no src frees its decoder) and every listener
+// ONE still of a picture or a video, made off the DOM: an <img> or a muted <video> that is never attached, its whole frame drawn into
+// a canvas of stillSize, then the media let go (src removed; a video's load() with no src frees its decoder) and every listener
 // removed. Resolves the canvas, or null on an error, a missing 2D context, or no answer in `timeoutMs`. A video is drawn once its seek
 // to STILL_AT lands; a picture at its load, so an animated one gives its first frame. `onLoadStart` counts a video's loadstart events.
 function loadStill(doc, pic, { onLoadStart = () => {}, timeoutMs = STILL_WAIT_MS } = {}) {
@@ -163,15 +165,18 @@ function loadStill(doc, pic, { onLoadStart = () => {}, timeoutMs = STILL_WAIT_MS
       clearTimeout(timer);
       let still = null;
       if (draw) {
-        const w = video ? m.videoWidth : m.naturalWidth || STILL_W;
-        const h = video ? m.videoHeight : m.naturalHeight || STILL_H;
-        const canvas = doc.createElement('canvas');
-        canvas.width = STILL_W;
-        canvas.height = STILL_H;
-        let ctx = null;
-        try { ctx = canvas.getContext('2d'); } catch { ctx = null; }
-        if (ctx && w > 0 && h > 0) {
-          try { ctx.drawImage(m, ...coverRect(w, h, STILL_W, STILL_H)); still = canvas; } catch { still = null; }
+        const w = video ? m.videoWidth : m.naturalWidth || STILL_FALLBACK[0];
+        const h = video ? m.videoHeight : m.naturalHeight || STILL_FALLBACK[1];
+        if (w > 0 && h > 0) {
+          const [cw, ch] = stillSize(w, h);
+          const canvas = doc.createElement('canvas');
+          canvas.width = cw;
+          canvas.height = ch;
+          let ctx = null;
+          try { ctx = canvas.getContext('2d'); } catch { ctx = null; }
+          if (ctx) {
+            try { ctx.drawImage(m, 0, 0, cw, ch); still = canvas; } catch { still = null; }
+          }
         }
       }
       for (const [type, fn] of on) m.removeEventListener(type, fn);
@@ -195,15 +200,27 @@ function loadStill(doc, pic, { onLoadStart = () => {}, timeoutMs = STILL_WAIT_MS
 }
 
 function bandHtml(c) {
-  const look = c.look && typeof c.look === 'object' && !Array.isArray(c.look) ? c.look : {};
-  const pic = bandPicture(look);
+  const look = lookOfCard(c);
   const vars = [['--band-bg', hexOf(look.bg)], ['--band-text', hexOf(look.text)], ['--band-accent', hexOf(look.accent)]]
     .filter(([, v]) => v !== null).map(([k, v]) => `${k}:${v}`);
-  if (pic && isDarkness(look.darkness)) vars.push(`--band-dark:${look.darkness}`);
-  const still = pic ? `<canvas class="band-pic" width="${STILL_W}" height="${STILL_H}" data-still="${esc(pic.key)}" aria-hidden="true"></canvas>` : '';
-  return `<div class="band${pic ? ' has-pic' : ''}${look.light === true ? ' light' : ''}"${vars.length ? ` style="${vars.join(';')}"` : ''}>`
-    + still
+  return `<div class="band"${vars.length ? ` style="${vars.join(';')}"` : ''}>`
     + `<div class="head"><span class="pin-mark" aria-hidden="true"></span><span class="label">${esc(c.label)}</span></div></div>`;
+}
+
+// D3: a picture card's own part of the card element: its classes (has-pic; pic-light for a light look's white veil), its inline
+// body colours (--card-bg for the veil and the buttons, --card-text for the words: Q7, --card-dark the veil's strength), and the
+// still's layer, which goes right after the band. A card with no picture: nothing (Home's dark body: Q8).
+function cardPic(c) {
+  const look = lookOfCard(c);
+  const pic = cardPicture(look);
+  if (!pic) return { cls: '', style: '', layer: '' };
+  const vars = [['--card-bg', hexOf(look.bg)], ['--card-text', hexOf(look.text)]].filter(([, v]) => v !== null).map(([k, v]) => `${k}:${v}`);
+  if (isDarkness(look.darkness)) vars.push(`--card-dark:${look.darkness}`);
+  return {
+    cls: ` has-pic${look.light === true ? ' pic-light' : ''}`,
+    style: vars.length ? ` style="${vars.join(';')}"` : '',
+    layer: `<div class="card-pic" aria-hidden="true"><canvas class="still" data-still="${esc(pic.key)}"></canvas></div>`,
+  };
 }
 
 function cardHtml(c, now, ui) {
@@ -214,8 +231,10 @@ function cardHtml(c, now, ui) {
     ? `<div class="lanes">${c.lanes.map((l) => `<button data-act="lane" data-lane="${esc(l.path)}" class="lane${l.needs === true ? ' needs' : ''}" title="${esc(l.path)}">${esc(l.label)}</button>`).join('')}</div>`
     : '';
   const used = usedText(c.lastUsed, now);
-  return `<div class="${cls}" data-key="${esc(c.key)}">`
+  const pic = cardPic(c);
+  return `<div class="${cls}${pic.cls}" data-key="${esc(c.key)}"${pic.style}>`
     + bandHtml(c)
+    + pic.layer
     + `<div class="root">${esc(c.root)}</div>`
     + `<div class="status"><span class="state">${esc(stateText(c))}</span>${used ? `<span class="used">${esc(used)}</span>` : ''}</div>`
     + lanes
@@ -304,9 +323,10 @@ function start(doc, home, { loadStill: makeStill = loadStill } = {}) {
       paint();
     });
   }
-  // every canvas not painted yet whose still is done: drawn from the still, or, with none, its band left its colour (no veil)
+  // every canvas not painted yet whose still is done: drawn from the still at the still's own size (CSS cover fits it to the body),
+  // or, with none, its card left Home's dark body (no veil over nothing)
   function paint() {
-    for (const cv of cards.querySelectorAll('canvas.band-pic:not([data-painted])')) {
+    for (const cv of cards.querySelectorAll('.card-pic canvas.still:not([data-painted])')) {
       const key = cv.getAttribute('data-still');
       const entry = stills.get(key);
       if (!entry || !entry.done) continue;
@@ -315,12 +335,14 @@ function start(doc, home, { loadStill: makeStill = loadStill } = {}) {
       let ctx = null;
       try { ctx = entry.still ? cv.getContext('2d') : null; } catch { ctx = null; }
       if (ctx) {
+        cv.width = entry.still.width;
+        cv.height = entry.still.height;
         try { ctx.drawImage(entry.still, 0, 0); } catch { /* left blank under the veil */ }
         cv.setAttribute('data-painted', '1');
       } else {
         cv.setAttribute('data-painted', 'none');
-        const band = cv.closest('.band');
-        if (band) band.classList.remove('has-pic');
+        const c = cv.closest('.card');
+        if (c) c.classList.remove('has-pic');
       }
     }
   }
@@ -344,7 +366,7 @@ function start(doc, home, { loadStill: makeStill = loadStill } = {}) {
     const list = shownCards();
     if (list.length === 0) { cards.innerHTML = cardsHtml(last, ui); return; }
     for (const c of list) {
-      const pic = c.look && typeof c.look === 'object' ? bandPicture(c.look) : null;
+      const pic = cardPicture(lookOfCard(c));
       if (pic) want(pic);
     }
     if (!cards.querySelector('[data-section]')) cards.innerHTML = SECTIONS.map((s) => sectionShell(s, 0, '')).join('');
@@ -383,10 +405,12 @@ function start(doc, home, { loadStill: makeStill = loadStill } = {}) {
           if (a && b) a.replaceWith(b); else if (a) a.remove(); else if (b && at) at.before(b); else if (b) old.appendChild(b);
         };
         swap('.band');
+        swap('.card-pic', '.root');           // D3: a fresh layer, painted from the kept still (never a new decode)
         swap('.status');
         swap('.cleanup', '.lane-form');
         swap('.card-note');
         old.className = fresh.className;
+        if (fresh.hasAttribute('style')) old.setAttribute('style', fresh.getAttribute('style')); else old.removeAttribute('style');
         return old;
       }
       return fresh;
@@ -530,7 +554,7 @@ function start(doc, home, { loadStill: makeStill = loadStill } = {}) {
   doc.getElementById('choose').addEventListener('click', () => home.act({ action: 'choose-folder' }));
 }
 
-const API = { cleanupHtml, cardsHtml, summaryText, usedText, stateText, clickTarget, start, hexOf, coverRect, loadStill, STILL_AT, STILL_W, STILL_H,
+const API = { cleanupHtml, cardsHtml, summaryText, usedText, stateText, clickTarget, start, hexOf, stillSize, loadStill, STILL_AT, STILL_MAX,
   MAX_STILLS, MAX_DARKNESS };
 
 if (typeof module !== 'undefined' && module.exports) module.exports = API;

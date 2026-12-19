@@ -7,10 +7,11 @@
  *
  *   1  a --home launch shows Home and no project window: the page is the real home.html (the display's ONE global name is there, so the
  *      IIFE loaded in a real window), its two seeded projects are cards, the process owns the app lock
- *   1e (2026-12-19 D1, D2) each card's band is its project's look: A's own colours, B's light look, C's picture under its veil, D's
- *      video (verify/fixtures/tiny.webm) as one still; each still is decoded ONCE, and three pushes and a filter clear decode none
- *      again (PR #289 Dexter 1: its decode and loadstart counts stay at 1); the page holds no <img> or <video> at all; then a PNG of
- *      Home (.harness\probe-home.png, or OUT)
+ *   1e (2026-12-19 D1, D3) each card's band is its project's look, plain: A's own colours, B's light look; C's picture and D's video
+ *      (verify/fixtures/tiny.webm) fill their card BODIES as one still under the veil, with the words and buttons in the project's
+ *      text colour (Q7); A and B keep Home's dark body (Q8). Each still is decoded ONCE: three pushes, a filter clear and D's body
+ *      growing (its New lane form) decode none again (PR #289 Dexter 1: decode and loadstart counts stay at 1); the page holds no
+ *      <img> or <video> at all; then a PNG of Home (.harness\probe-home.png, or OUT)
  *   2  a second --home launch is handed to the running Jiandu and exits 0; there is still one Home, shown
  *   3  a real click on a card's Open opens that project in this process; Home stays open (H4) and the card says "open"
  *   4  Close window on that card closes the project window; Home stays, the process stays (the last project window is dropped)
@@ -289,32 +290,64 @@ async function main() {
   const lock = await command(app, { cmd: 'appLock' });
   check('1: ...this process owns the probe\'s app lock', !!lock && lock.owns === true, JSON.stringify(lock));
 
-  // 1e (2026-12-19 D1, D2): every card's head is a band in its project's colours; a picture shows in it under the veil; a video is one
-  // still frame that never plays. Then a PNG of Home for Ricardo's live look.
-  const bandOf = (h, key) => { const c = h && h.dom ? h.dom.cards.find((x) => x.key === key) : null; return c ? c.band : null; };
-  const picsUp = (h) => { const cb = bandOf(h, C.key); const db = bandOf(h, D.key); return cb && cb.picShown === true && db && db.picShown === true; };
+  // 1e (2026-12-19 D1, D3): every card's head is a plain band in its project's colours; a picture fills the card's BODY under the
+  // veil, as one still that never plays; a picture card's words and buttons read on it (Q7), a card with none keeps Home's body (Q8).
+  // Then a PNG of Home for Ricardo's live look.
+  const cardIn = (h, key) => (h && h.dom ? h.dom.cards.find((x) => x.key === key) || null : null);
+  const bandOf = (h, key) => { const c = cardIn(h, key); return c ? c.band : null; };
+  const picOf = (h, key) => { const c = cardIn(h, key); return c ? c.pic : null; };
+  const bodyOf = (h, key) => { const c = cardIn(h, key); return c ? c.body : null; };
+  const picsUp = (h) => [C, D].every((p) => { const x = picOf(h, p.key); return x && x.shown === true; });
   const h1e = await waitFor(async () => { const h = await homeOf(app); return h && h.dom && picsUp(h) ? h : null; }, 20000, 300) || (await homeOf(app));
   const a1e = bandOf(h1e, A.key);
   check('1e: A\'s card band is its app colour, its name its text colour, its line its accent colour',
-    !!a1e && a1e.bg === 'rgb(17, 54, 12)' && a1e.text === 'rgb(232, 240, 224)' && a1e.accent === 'rgb(240, 192, 64)' && a1e.pic === null, JSON.stringify(a1e));
+    !!a1e && a1e.bg === 'rgb(17, 54, 12)' && a1e.text === 'rgb(232, 240, 224)' && a1e.accent === 'rgb(240, 192, 64)' && a1e.pic === false, JSON.stringify(a1e));
   check('1e: ...the band is about 35 px tall (8 px padding and the name), plus its 3 px line', !!a1e && a1e.height >= 32 && a1e.height <= 42, JSON.stringify(a1e && a1e.height));
   const b1e = bandOf(h1e, B.key);
   check('1e: B\'s light-mode look: a light band with its dark text', !!b1e && b1e.bg === 'rgb(242, 239, 230)' && b1e.text === 'rgb(42, 38, 32)', JSON.stringify(b1e));
+  const a1b = bodyOf(h1e, A.key);
+  const b1b = bodyOf(h1e, B.key);
+  check('1e, Q8: a card with no picture keeps Home\'s dark body: no still layer, Home\'s own words and clear buttons (A and B alike)',
+    picOf(h1e, A.key) === null && picOf(h1e, B.key) === null && !!a1b && !!b1b && a1b.root === b1b.root && a1b.button && a1b.button.bg === 'rgba(0, 0, 0, 0)',
+    JSON.stringify({ a1b, b1b }));
   const c1e = bandOf(h1e, C.key);
-  check('1e: C\'s picture shows in its band as a painted still (the CSP lets the file: image in), under its veil at its darkness',
-    !!c1e && c1e.pic === 'canvas' && c1e.picShown === true && c1e.decodes === 1 && c1e.veil === '0.4' && c1e.bg === 'rgb(58, 16, 32)', JSON.stringify(c1e));
-  const d1e = bandOf(h1e, D.key);
-  check('1e: D\'s video shows ONE still frame in its band: decoded once off the page, one loadstart',
-    !!d1e && d1e.pic === 'canvas' && d1e.picShown === true && d1e.decodes === 1 && d1e.loadstarts === 1, JSON.stringify(d1e));
+  const c1p = picOf(h1e, C.key);
+  check('1e, D3: C\'s band is plain (its app colour, no picture in it)', !!c1e && c1e.bg === 'rgb(58, 16, 32)' && c1e.pic === false, JSON.stringify(c1e));
+  check('1e, D3: C\'s picture fills its card body as a painted still (the CSP lets the file: image in), under its veil at its darkness, taking no click',
+    !!c1p && c1p.shown === true && c1p.decodes === 1 && c1p.veil === '0.4' && c1p.fits === true && c1p.clicks === 'none', JSON.stringify(c1p));
+  const c1b = bodyOf(h1e, C.key);
+  check('1e, Q7: on C\'s picture the words and buttons take its text colour (the path a dim mix), the buttons an app-colour ground',
+    !!c1b && c1b.button && c1b.button.color === 'rgb(245, 230, 234)' && c1b.root !== a1b.root && /0\.7\)$/.test(c1b.root) && /0\.6\)$/.test(c1b.button.bg),
+    JSON.stringify(c1b));
+  const d1p = picOf(h1e, D.key);
+  check('1e: D\'s video shows ONE still frame in its body: decoded once off the page, one loadstart',
+    !!d1p && d1p.shown === true && d1p.decodes === 1 && d1p.loadstarts === 1 && d1p.fits === true, JSON.stringify(d1p));
   check('1e: ...and the page holds no <img> or <video> at all (the media was let go)', !!h1e && h1e.dom && h1e.dom.media === 0, JSON.stringify(h1e && h1e.dom && h1e.dom.media));
   // three pushes (the filter narrows and clears: a card leaves and comes back), then the counts again (PR #289 Dexter 1)
   for (const text of ['delta', 'gamma', '']) { await command(app, { cmd: 'homeType', text }); await sleep(700); }
   const h1f = await waitFor(async () => { const h = await homeOf(app); return h && h.dom && picsUp(h) ? h : null; }, 10000, 300) || (await homeOf(app));
-  const counts = [C, D].map((p) => { const b = bandOf(h1f, p.key); return b ? { decodes: b.decodes, loadstarts: b.loadstarts, shown: b.picShown } : null; });
+  const counts = [C, D].map((p) => picOf(h1f, p.key));
   check('1e: ...three pushes and a filter clear later: still ONE decode per card, D still ONE loadstart, both stills shown, no media',
     counts.every((c) => c && c.decodes === 1 && c.shown === true) && counts[1].loadstarts === 1 && h1f.dom.media === 0, JSON.stringify({ counts, media: h1f && h1f.dom && h1f.dom.media }));
+  // the PNG shows only this probe's four cards: a live session elsewhere on the machine is a card in "Open now" and pushed delta off
+  // the picture. The filter matches the scratch folder (a root spelling), then is cleared for the steps that follow.
+  await command(app, { cmd: 'homeType', text: path.basename(tmp) });
+  await waitFor(async () => { const h = await homeOf(app); return h && h.dom && h.dom.cards.length === 4 && picsUp(h) ? true : null; }, 10000, 300);
   const shot = await command(app, { cmd: 'homeShot', file: SHOT });
+  await command(app, { cmd: 'homeType', text: '' });
   check('1e: a PNG of Home is saved', !!shot && shot.ok === true && shot.bytes > 0, JSON.stringify(shot));
+  // D's body grows (its New lane form opens, and Create with no name adds the form's note under it): the still layer grows with it,
+  // painted from the kept still, never decoded again
+  const grow = await command(app, { cmd: 'homeClick', key: D.key, act: 'new-lane' });
+  await waitFor(async () => { const c = cardIn(await homeOf(app), D.key); return c && c.form ? true : null; }, 10000, 300);
+  await command(app, { cmd: 'homeClick', key: D.key, act: 'lane-create' });
+  const h1g = await waitFor(async () => { const h = await homeOf(app); const c = cardIn(h, D.key); return c && c.form && c.note && c.pic && c.pic.shown ? h : null; }, 10000, 300) || (await homeOf(app));
+  const d1g = picOf(h1g, D.key);
+  check('1e: ...D\'s body grows (its New lane form and its note): the still fills the taller body, still ONE decode and ONE loadstart',
+    !!grow && grow.ok === true && !!d1g && d1g.shown === true && d1g.fits === true && d1g.height > d1p.height + 10 && d1g.decodes === 1 && d1g.loadstarts === 1
+      && h1g.dom.media === 0, JSON.stringify({ grow, before: d1p && d1p.height, d1g }));
+  await command(app, { cmd: 'homeClick', key: D.key, act: 'lane-cancel' });
+  await waitFor(async () => { const c = cardIn(await homeOf(app), D.key); return c && !c.form ? true : null; }, 10000, 300);
   console.log(`      Home PNG: ${SHOT}`);
 
   // 2

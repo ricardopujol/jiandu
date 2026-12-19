@@ -83,11 +83,18 @@ function homeProbeApi({ homeWindow, showHome, metrics = () => [] }) {
         cls: c.className, state: (c.querySelector('.state') || {}).textContent || '',
         ask: (c.querySelector('.confirm .question') || {}).textContent || null, note: (c.querySelector('.card-note') || {}).textContent || null,
         form: !!c.querySelector('.lane-form'), section: (c.closest('[data-section]') || { dataset: {} }).dataset.section || null,
-        band: (() => { const b = c.querySelector('.band'); if (!b) return null; const s = getComputedStyle(b); const p = b.querySelector('.band-pic');
+        band: (() => { const b = c.querySelector('.band'); if (!b) return null; const s = getComputedStyle(b);
           return { bg: s.backgroundColor, text: getComputedStyle(b.querySelector('.label')).color, accent: s.borderBottomColor,
-            height: b.getBoundingClientRect().height, veil: getComputedStyle(b, '::after').opacity, pic: p ? p.tagName.toLowerCase() : null,
-            picShown: p ? p.getAttribute('data-painted') === '1' : null, decodes: p ? Number(p.getAttribute('data-decodes')) : null,
-            loadstarts: p ? Number(p.getAttribute('data-loadstarts')) : null }; })(),
+            height: b.getBoundingClientRect().height, pic: !!b.querySelector('canvas, img, video') }; })(),
+        pic: (() => { const l = c.querySelector('.card-pic'); if (!l || getComputedStyle(l).display === 'none') return null;
+          const cv = l.querySelector('canvas.still'); const r = l.getBoundingClientRect(); const cr = c.getBoundingClientRect();
+          return { shown: !!cv && cv.getAttribute('data-painted') === '1', decodes: cv ? Number(cv.getAttribute('data-decodes')) : null,
+            loadstarts: cv ? Number(cv.getAttribute('data-loadstarts')) : null, veil: getComputedStyle(l, '::after').opacity,
+            height: r.height, fits: Math.abs(r.width - c.clientWidth) < 1.5 && Math.abs(r.height - c.clientHeight) < 1.5,
+            clicks: getComputedStyle(l).pointerEvents }; })(),
+        body: (() => { const b = c.querySelector('.actions button, .lane-form button'); const s = b ? getComputedStyle(b) : null;
+          return { root: getComputedStyle(c.querySelector('.root')).color, state: getComputedStyle(c.querySelector('.state')).color,
+            button: s ? { bg: s.backgroundColor, color: s.color, border: s.borderTopColor } : null }; })(),
         cleanup: [...c.querySelectorAll('.cleanup-line, .spike-question')].map((n) => n.textContent) })),
         heads: [...document.querySelectorAll('[data-section]:not([hidden]) .section-head')].map((h) => h.textContent),
         summary: document.getElementById('summary').textContent,
