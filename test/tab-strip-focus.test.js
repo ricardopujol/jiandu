@@ -178,3 +178,14 @@ test('the page wires both pushes, and the row\'s CSS follows the design', () => 
   assert.match(html, /body\.focus-mode \.tab \{[^}]*min-width: 72px;[^}]*opacity: 0\.72;/);
   assert.match(html, /body\.focus-mode \.tab\.open \.label \{[^}]*color: var\(--accent\);[^}]*border-bottom: 2px solid var\(--accent\);/);
 });
+
+test('F1 B + C1/C5: the tab page\'s focus mode puts the picture and terminal inside a 7 px frame with a 1 px accent line', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'app', 'renderer.html'), 'utf8');
+  assert.match(html, /body\.focus-mode \{ --focus-frame: 7px; background: var\(--bg\); \}/);
+  assert.match(html, /body\.focus-mode #bg \{ inset: 0 var\(--focus-frame\) var\(--focus-frame\) var\(--focus-frame\); \}/);
+  const term = html.match(/body\.focus-mode #termwrap \{[^}]*\}/);
+  assert.ok(term, 'the focus-mode #termwrap rule');
+  assert.match(term[0], /left: var\(--focus-frame\) !important; top: 0 !important;/);
+  assert.match(term[0], /width: calc\(100% - 2 \* var\(--focus-frame\)\) !important; height: calc\(100% - var\(--focus-frame\)\) !important;/);
+  assert.match(term[0], /box-shadow: inset 0 0 0 1px color-mix\(in srgb, var\(--accent\) 70%, transparent\);/);
+});
