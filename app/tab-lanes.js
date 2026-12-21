@@ -269,7 +269,42 @@ function lanesMenuRows(menu, hiddenEntries) {
   return out;
 }
 
-const api = { MIN_TAB, MERGED_PHASES, isRunning, isOccupied, needsYou, hasMessages, placeLanes, capacityFor, splitOverflow, applyOrder, moveKey, launchSet, dropBefore, leaving, lanesMenuRows };
+/** Focus mode's row (documentation/DESIGN_FOCUS_COLOUR_FRAME.md C7): its tabs shrink to this many px before the rest go to +N. */
+const FOCUS_MIN_TAB = 72;
+
+/** How many focus-row tabs fit in `width` px (capacityFor at FOCUS_MIN_TAB). */
+function focusCapacityFor(width) { return capacityFor(width, FOCUS_MIN_TAB); }
+
+/**
+ * focusRow(stripEntries, capacity) -> { tabs: [{ key, label, open, started, working, needsInput, program }], more }
+ * Focus mode's tab row (DESIGN_FOCUS_COLOUR_FRAME.md, picks F2 + F3, calls C6 + C7):
+ *   F2  worktree tabs only, in the strip's order: a side or shell tab is never a row tab.
+ *   F3  the status dot only: each row tab carries its key, label, whether it is open, and the dot's inputs
+ *       (app/program-status-display.js stripDots), and nothing a pin, stripe, moon, envelope or tag could be drawn from.
+ *   C6  the open tab is the selected one; a selected side or shell tab makes its worktree tab the open one.
+ *   C7  past `capacity` the rest are left out; `more` counts them (lanes). Develop, the open tab, pinned lanes and tabs
+ *       that need you stay, as on the strip (splitOverflow).
+ */
+function focusRow(stripEntries, capacity) {
+  const list = Array.isArray(stripEntries) ? stripEntries.filter(isEntry) : [];
+  const sel = list.find(e => e.selected === true);
+  const openKey = sel ? (isCompanion(sel) ? sel.parentKey : sel.key) : null;
+  // The open lane is "selected" for the overflow, so a lane open through its companion is kept like the selected tab.
+  const lanes = list.filter(e => !isCompanion(e)).map(e => ({ ...e, selected: openKey !== null && e.key === openKey }));
+  const { shown, hidden } = splitOverflow(lanes, capacity);
+  const tabs = shown.map(e => ({
+    key: e.key,
+    label: isString(e.label) && e.label !== '' ? e.label : e.key,
+    open: e.selected,
+    started: e.started === true,
+    working: e.working,
+    needsInput: e.needsInput,
+    program: e.program,
+  }));
+  return { tabs, more: hidden.length };
+}
+
+const api = { MIN_TAB, FOCUS_MIN_TAB, focusCapacityFor, focusRow, MERGED_PHASES, isRunning, isOccupied, needsYou, hasMessages, placeLanes, capacityFor, splitOverflow, applyOrder, moveKey, launchSet, dropBefore, leaving, lanesMenuRows };
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = api;

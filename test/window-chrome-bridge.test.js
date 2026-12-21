@@ -43,13 +43,18 @@ function setup({ store = fakeStore() } = {}) {
   return { ipcMain, store, sent, call, sync };
 }
 
-test('Dexter L2 #3: focus mode covers the strip only in a framed window', () => {
-  const { viewTop } = require('../app/window-chrome-bridge');
+test('focus colour frame C2: a framed window in focus mode keeps the 28 px focus row above the view', () => {
+  const { viewTop, FOCUS_ROW_HEIGHT } = require('../app/window-chrome-bridge');
+  assert.strictEqual(FOCUS_ROW_HEIGHT, 28);
   assert.strictEqual(viewTop({ focusMode: false, frameless: false, stripHeight: 34 }), 34);
-  assert.strictEqual(viewTop({ focusMode: true, frameless: false, stripHeight: 34 }), 0);
-  // Frameless: the strip is the window's only title bar (drag, minimise, close).
+  assert.strictEqual(viewTop({ focusMode: true, frameless: false, stripHeight: 34 }), 28);
+  // The row's height is its own constant, not the strip's.
+  assert.strictEqual(viewTop({ focusMode: true, frameless: false, stripHeight: 50 }), 28);
+  // Frameless (C9, Dexter L2 #3): the strip is the window's only title bar (drag, minimise, close).
   assert.strictEqual(viewTop({ focusMode: true, frameless: true, stripHeight: 34 }), 34);
   assert.strictEqual(viewTop({ focusMode: false, frameless: true, stripHeight: 34 }), 34);
+  // Only a real true turns focus mode on.
+  assert.strictEqual(viewTop({ focusMode: 1, frameless: false, stripHeight: 34 }), 34);
 });
 
 const DEFAULTS = { statusInHeader: true, framelessWindow: false };
