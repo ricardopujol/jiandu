@@ -310,8 +310,8 @@ test('each tab view is shown only when selected and laid out below the strip', (
   // ...and not while the branch form's issue list is open (#119 A6): the strip page draws it over that area.
   assert.match(MAIN, /const shows = tab\.key === snapshot\.selectedKey && !pickerOpen;\s*tab\.view\.setVisible\(shows\)/);
   assert.match(MAIN, /const pickerOpen = !!\(snapshot\.create && snapshot\.create\.picker === true\)/);
-  // Below the strip -- unless focus mode lifts it over the strip (layout pass L1, #1),
-  // which a frameless window doesn't (Dexter L2 #3; the rule is viewTop's, unit-tested).
+  // Below the strip -- in focus mode below the 28 px focus row instead (DESIGN_FOCUS_COLOUR_FRAME C2), which a
+  // frameless window keeps at 34 (C9, Dexter L2 #3; the rule is viewTop's, unit-tested).
   assert.match(MAIN, /const top = viewTop\(\{ focusMode, frameless: windowFrameless, stripHeight: STRIP_HEIGHT \}\);/);
   assert.match(MAIN, /for \(const ev of \['resize'/);
 });
@@ -615,7 +615,7 @@ test('D1: the preload exposes layoutTree with one listener at a time, on its own
   assert.match(PRELOAD, /ipcRenderer\.removeAllListeners\('layout-tree'\), ipcRenderer\.on\('layout-tree'/);
 });
 
-test('L1 #1: focus mode lifts the tab view over the strip, and every view is told', () => {
+test('L1 #1 + focus colour frame C2: focus mode moves the tab view up to the focus row, and every view and the strip are told', () => {
   assert.match(MAIN, /\n  let focusMode = false;/);   // per window: a closure variable of the project window, never main's
   assert.doesNotMatch(MAIN, /\nlet focusMode\b/);
   const lv = bodyAt(MAIN, MAIN.indexOf('function layoutView('));
@@ -623,7 +623,30 @@ test('L1 #1: focus mode lifts the tab view over the strip, and every view is tol
   assert.match(lv, /y: top,/);
   const set = bodyAt(MAIN, MAIN.indexOf('function setFocusMode('));
   assert.match(set, /forEachView\(layoutView\)/);
-  assert.match(set, /send\('focus-mode', focusMode\)/);
+  assert.match(set, /forEachView\(\(v\) => v\.webContents\.send\('focus-mode', focusMode\)\)/);
+  // The strip page draws the row itself, so it hears focus mode too.
+  assert.match(set, /win\.webContents\.send\('focus-mode', focusMode\)/);
+});
+
+test('focus colour frame C2: a strip page that (re)loads while focus mode is on hears it, and the row\'s colours', () => {
+  const at = MAIN.indexOf("win.webContents.on('did-finish-load', () => {");
+  assert.ok(at !== -1);
+  const body = sliceTo(at, '\n    });');
+  assert.match(body, /if \(focusMode\) win\.webContents\.send\('focus-mode', true\);/);
+  assert.match(body, /win\.webContents\.send\('strip-frame', lastStripFrame\);/);
+});
+
+test('focus colour frame C3/C12: a tab reports its app and text colours; main keeps #rrggbb per tab and pushes the selected tab\'s', () => {
+  const c = channels.find(x => x.name === 'tab:frame');
+  assert.ok(c, 'tab:frame must be registered');
+  const handler = callText(MAIN, c.at);
+  assert.match(handler, /if \(!isTabView\(e\.sender\)\) return;/);
+  assert.match(handler, /stripFrameBg\.report\(e\.sender, bg\)/);
+  assert.match(handler, /stripFrameText\.report\(e\.sender, text\)/);
+  assert.match(handler, /if \(keptBg \|\| keptText\) owner\.pushStripAccent\(\);/);
+  const push = bodyAt(MAIN, MAIN.indexOf('function pushStripAccent('));
+  assert.match(push, /stripFrameBg\.show\(sel\.webContents\)/, 'the SELECTED tab\'s own colours, never the last ones sent');
+  assert.match(push, /win\.webContents\.send\('strip-frame', lastStripFrame\)/);
 });
 
 test('L1 #1: Ctrl+Shift+F toggles it, and only a tab view may ask through IPC', () => {

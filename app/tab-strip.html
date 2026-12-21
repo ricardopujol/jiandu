@@ -233,6 +233,27 @@
     #index-count.pending { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 55%, transparent); }
     #index-count[aria-expanded="true"] { border-color: var(--accent); }
     #index-chip:focus-visible, #index-count:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    /* Focus mode (Ctrl+Shift+F; documentation/DESIGN_FOCUS_COLOUR_FRAME.md): the strip is only the worktree tab row, in the
+       selected tab's app colour (--frame-bg, C3) so it and the page's 7 px frame read as one band. 28 px (C1); 34 px in a
+       frameless window, where it is still the title bar with its drag area and window buttons (C9). Which tabs and marks is
+       app/tab-lanes.js focusRow's; everything else on the strip is hidden (C8). */
+    #focus-more { display: none; }
+    body.focus-mode { background: var(--frame-bg, var(--bg)); }
+    body.focus-mode #strip { height: 28px; border-bottom: 0; background: var(--frame-bg, var(--bg)); }
+    body.focus-mode.frameless #strip { height: 34px; }
+    body.focus-mode #strip > :not(#tabs):not(#focus-more):not(.win-btn) { display: none !important; }
+    body.focus-mode #win-min { margin-left: auto; }
+    body.focus-mode #pane { top: 28px; }
+    body.focus-mode.frameless #pane { top: 34px; }
+    /* C4: the open tab's label in the accent with a 2 px accent line under it; the others at 72%; a light hover only. C7: 72 px. */
+    body.focus-mode .tab { min-width: 72px; max-width: 200px; border-right: 0; padding: 0 10px; background: transparent;
+      box-shadow: none; animation: none; color: var(--frame-text, var(--text)); opacity: 0.72; cursor: pointer; }
+    body.focus-mode .tab:hover { background: color-mix(in srgb, var(--frame-text, var(--text)) 8%, transparent); }
+    body.focus-mode .tab.open { opacity: 1; }
+    body.focus-mode .tab .label { border-bottom: 2px solid transparent; padding: 2px 0 1px; }
+    body.focus-mode .tab.open .label { color: var(--accent); border-bottom: 2px solid var(--accent); }
+    body.focus-mode #focus-more:not([hidden]) { display: flex; align-items: center; flex: 0 0 auto; padding: 0 10px;
+      color: var(--frame-text, var(--text)); opacity: 0.72; font-size: 11px; font-variant-numeric: tabular-nums; }
     @keyframes pulse { 50% { opacity: 0.35; } }
     /* #31: an UNSELECTED tab whose session needs you (urgent: the accent, quick)
        or finished (calm: green, slow). The model never marks the selected tab,
@@ -286,7 +307,7 @@
   </style>
 </head>
 <body>
-  <div id="strip"><div id="tabs"></div><button type="button" id="lanes" hidden
+  <div id="strip"><div id="tabs"></div><span id="focus-more" hidden></span><button type="button" id="lanes" hidden
       title="Lanes without a tab">Lanes ▾</button><button type="button" id="plus" hidden
       title="New branch, or a shell tab for this lane">+</button><form id="create" hidden><input
       id="create-branch" placeholder="feat/…" spellcheck="false" autocomplete="off"
