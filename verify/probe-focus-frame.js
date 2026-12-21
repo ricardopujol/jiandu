@@ -43,6 +43,9 @@ const userData = path.join(tmp, 'user-data');
 const uiState = path.join(tmp, 'ui-state');
 fs.mkdirSync(uiState, { recursive: true });
 fs.mkdirSync(OUT_DIR, { recursive: true });
+// The probe's windows are never the focused one, and the unfocused-window dim (C10) would darken the frame in the picture while the
+// strip's row stays bright. The picture is for judging the colours as a focused window shows them, so this run's dim is 0.
+fs.writeFileSync(path.join(uiState, 'look-global.json'), JSON.stringify({ unfocusedDim: 0 }));
 
 let failures = 0;
 const check = (label, ok, detail = '') => {
@@ -283,8 +286,10 @@ async function checkFocus(app, root, name, look) {
   const selKey = st.selectedKey;
   check(`2 ${name}: the open tab is the selected one`, open.length === 1 && open[0].key === selKey, JSON.stringify(open.map(t => t.key)));
   if (open.length === 1) {
+    // The accent as the tab page painted it (a light look keeps the chosen accent readable, so it can differ from look.json's).
+    const accent = /^#[0-9a-f]{6}$/i.test(view.accent) ? rgbOf(view.accent) : null;
     check(`2 ${name}: ...its label in the accent over a 2 px accent line (C4)`,
-      open[0].labelColor === rgbOf(look.accentColor) && open[0].line === `2px ${rgbOf(look.accentColor)}`, `${open[0].labelColor} / ${open[0].line}`);
+      !!accent && open[0].labelColor === accent && open[0].line === `2px ${accent}`, `${open[0].labelColor} / ${open[0].line} / page accent ${view.accent}`);
   }
   check(`2 ${name}: ...the others at 72% (C4)`, strip.tabs.filter(t => !t.open).every(t => t.opacity === '0.72') && open.every(t => t.opacity === '1'),
     JSON.stringify(strip.tabs.map(t => t.opacity)));
@@ -308,6 +313,13 @@ async function main() {
   check('1: A came up with its tabs', !!stA0, stA0 ? '' : app.out.slice(-600));
   if (!stA0) return;
   const aRoot = (await command(app, { cmd: 'windows' })).windows[0].root;
+  // A lane has a tab only while its session runs (1B): open A's feat/a once, then go back to develop, so A shows two tabs with
+  // develop open and B (below) two with its lane open.
+  const selectIn = async (root, label) => {
+    await win(app, root, { cmd: 'select', label });
+    return waitFor(async () => { const s = await stateOf(app, root); const h = (s.hosts || []).find(x => x.label === label); return h && h.started === true && s.selectedKey === h.key ? s : null; }, 60000);
+  };
+  check('1: A\'s feat/a started, and develop is open again', !!(await selectIn(aRoot, 'feat/a')) && !!(await selectIn(aRoot, 'develop')));
   const opened = await command(app, { cmd: 'openProject', cwd: B.dev }, 120000);
   check('1: B opened in the same process', opened.ok === true && opened.existing === false, JSON.stringify(opened));
   const bRoot = opened.root;
@@ -315,8 +327,7 @@ async function main() {
   check('1: B came up with its tabs', !!stB);
   if (!stB) return;
   // B shows its lane: the open tab is not develop there, so the picture shows both cases.
-  await win(app, bRoot, { cmd: 'select', label: 'feat/a' });
-  await waitFor(async () => { const s = await stateOf(app, bRoot); const h = (s.hosts || []).find(x => x.label === 'feat/a'); return h && s.selectedKey === h.key ? s : null; }, 30000);
+  check('1: B\'s feat/a is open', !!(await selectIn(bRoot, 'feat/a')));
   await sleep(4000);   // the pages paint their looks
 
   // 2 + 3 -----------------------------------------------------------------------------
