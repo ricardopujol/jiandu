@@ -55,6 +55,21 @@ test('the page holds every element the renderer wires', () => {
   assert.match(HTML, /<textarea id="chat-input"/, 'a textarea: model text never goes near it as HTML, and Shift+Enter is a new line');
 });
 
+test('#208 #191 #206: each bubble on its side at most 74% wide, no scrollbar, one scheme class, the working line on one line', () => {
+  assert.match(HTML, /\.chat-msg \{ max-width: min\(860px, 74%\);/);
+  assert.match(HTML, /\.chat-user \{ align-self: flex-end; \}/);
+  assert.match(HTML, /\.chat-claude \{ align-self: flex-start; \}/);
+  assert.match(HTML, /#chat-log \{[^}]*scrollbar-width: none;/);
+  assert.match(HTML, /#chat-log::-webkit-scrollbar \{ display: none; \}/);
+  assert.doesNotMatch(HTML.slice(HTML.indexOf('#chat-log {'), HTML.indexOf('#chat-log {') + 400), /overflow-y: hidden/, 'the wheel still scrolls it');
+  const cls = (HTML.match(/<div id="chat-view" class="([^"]*)"/) || [])[1];
+  assert.ok(['bubbles-glass', 'bubbles-solid', 'bubbles-line'].includes(cls), `one scheme class on #chat-view, got ${cls}`);
+  for (const scheme of ['bubbles-glass', 'bubbles-solid', 'bubbles-line']) assert.match(HTML, new RegExp(`#chat-view\\.${scheme} \\{`), scheme);
+  assert.match(HTML, /#chat-working \{[^}]*white-space: nowrap; overflow: hidden; text-overflow: ellipsis;/);
+  assert.match(RENDERER, /chatUi\.update\(\{ messages: chatData\.messages, working: chatData\.working, doing: chatData\.doing, program: programRoot, view \}\)/);
+  assert.match(RENDERER, /doing: typeof chat\.doing === 'string' \? chat\.doing : null/);
+});
+
 test('the chat sits over the terminal, below the banners and the lock overlay, and never changes the terminal\'s size', () => {
   const css = HTML.slice(HTML.indexOf('#chat-view {'), HTML.indexOf('#chat-view {') + 300);
   assert.match(css, /position: absolute; inset: 0; z-index: 14;/);

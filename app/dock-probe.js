@@ -752,6 +752,10 @@ function install() {
           copyButtons: [...log.querySelectorAll('.chat-copy')].map(b => ({ label: b.getAttribute('aria-label'), text: b.textContent })),
           logText: log.textContent, term: { cols: term.cols, rows: term.rows }, resizeSends,
           rootRect: rectOf(root), termRect: rectOf(document.getElementById('term')),
+          // #206 the working line's text; #208 each bubble's box and look against the log's; #191 the log's scrollbar gutter (0 = none drawn)
+          workingText: document.getElementById('chat-working').textContent,
+          bubbleBoxes: [...log.querySelectorAll('.chat-user, .chat-claude')].map(b => { const s = getComputedStyle(b); return { cls: b.className, rect: rectOf(b), bg: s.backgroundColor, bgImage: s.backgroundImage, color: s.color, blur: s.backdropFilter }; }),
+          logRect: rectOf(log), logGutter: log.offsetWidth - log.clientWidth, logScrollbarWidth: getComputedStyle(log).scrollbarWidth, viewClass: root.className,
           // #171: what the chat paints over the background, and whether the live terminal's pixels are seen
           rootBg: getComputedStyle(root).backgroundColor, termOpacity: getComputedStyle(document.getElementById('term')).opacity,
           hasBg: document.body.classList.contains('has-bg'), lookMode: document.documentElement.getAttribute('data-look-mode'),

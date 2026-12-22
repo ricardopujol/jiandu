@@ -255,6 +255,16 @@ async function main() {
       ['code', 'command or path', 'draft', 'quote', 'whole reply'].every(w => on.copyButtons.some(b => (b.label || '').includes(w))) && on.copyButtons.filter(b => (b.label || '').includes('command or path')).length === 2,
       JSON.stringify(on.copyButtons.map(b => b.label)));
   }
+  if (on) {
+    // #208 R2: each bubble at most 74% of the log's content width, his touching the right, Claude's the left; #191: no scrollbar drawn
+    const content = on.logRect.width - 28;                     // #chat-log's 14 px side padding
+    const [u, c] = [on.bubbleBoxes.find(b => b.cls.includes('chat-user')), on.bubbleBoxes.find(b => b.cls.includes('chat-claude'))];
+    check('R2: each bubble is at most 74% of the log wide', !!u && !!c && on.bubbleBoxes.every(b => b.rect.width <= content * 0.74 + 1), JSON.stringify({ content, w: on.bubbleBoxes.map(b => b.rect.width) }));
+    check('R2: his on the right, Claude\'s on the left', !!u && !!c && Math.abs((u.rect.left + u.rect.width) - (on.logRect.left + on.logRect.width - 14)) <= 2
+      && Math.abs(c.rect.left - (on.logRect.left + 14)) <= 2, JSON.stringify({ u: u && u.rect, c: c && c.rect, log: on.logRect }));
+    check('R3: the log draws no scrollbar', on.logGutter === 0 && on.logScrollbarWidth === 'none', JSON.stringify({ gutter: on.logGutter, sw: on.logScrollbarWidth }));
+    check('R1: #chat-view carries one bubble scheme class', /^bubbles-(glass|solid|line)$/.test(on.viewClass), on.viewClass);
+  }
   await sleep(300);
   await shoot(app, '1-chat');
 
@@ -312,6 +322,12 @@ async function main() {
   hook(pid, 'UserPromptSubmit', { prompt: 'second question' });
   const working = await waitFor(async () => { const c = await chat(app); return c && c.working ? c : null; }, 10000);
   check('F: "Claude is working..." shows while the turn is open', !!working);
+  check('F (#206): with no tool call yet and no word from the CLI, the plain line', !!working && working.workingText === 'Claude is working…', JSON.stringify(working && working.workingText));
+  hook(pid, 'PreToolUse', { tool_name: 'Bash', tool_use_id: 't2', tool_input: { command: `echo ${TOOL_MARK}`, description: 'Run the parser tests' } });
+  const tasked = await waitFor(async () => { const c = await chat(app); return c && c.workingText !== 'Claude is working…' ? c : null; }, 10000);
+  check('F (#206): a tool call names the task on the working line, never its command', !!tasked && tasked.workingText === 'Claude is working · Bash: Run the parser tests'
+    && !tasked.workingText.includes(TOOL_MARK), JSON.stringify(tasked && tasked.workingText));
+  await shoot(app, '2a-working-task');
   hook(pid, 'Stop', { last_assistant_message: HOSTILE });
   const done = await waitFor(async () => { const c = await chat(app); return c && !c.working && c.bubbles.length === 4 ? c : null; }, 10000);
   check('F: ...and goes at its Stop, the reply arriving as the fourth bubble', !!done, JSON.stringify(done && done.bubbles.length));
