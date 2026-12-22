@@ -21,8 +21,11 @@ test('main holds ONE pause for the app\'s life, made with no store (V3: never sa
   assert.doesNotMatch(MAIN, /createVideoPause\(\{[^}]*store/);
 });
 
-test('a change is pushed to every watched window and to Home', () => {
-  assert.match(MAIN, /onChange: \(\) => \{\s*if \(playback\) playback\.recheck\(\);\s*if \(homeWindow\.isOpen\(\)\) homeController\.syncSoon\(\);/);
+test('a change is pushed to every watched window; Home gets ONE push per toggle, the ask\'s own (Miguel G2)', () => {
+  const made = MAIN.match(/const videoPause = createVideoPause\(\{[\s\S]*?\n\}\);/);
+  assert.ok(made, 'the pause is made in main');
+  assert.match(made[0], /onChange: \(\) => \{\s*if \(playback\) playback\.recheck\(\);\s*\}/);
+  assert.doesNotMatch(made[0], /syncSoon|homeController/, 'the controller publishes after the ask; a second sync here pushed Home twice');
 });
 
 test('the playback push carries the pause, so a window opened later asks it on load (V3)', () => {

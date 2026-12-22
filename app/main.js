@@ -552,11 +552,11 @@ const worktreeCleanup = createWorktreeCleanup({
 });
 // #213 (documentation/DESIGN_ROUND_2026-12-22.md Lane 3): "Pause video backgrounds in every window", set only from Home's Machine tab.
 // ONE state for the app's life and never saved (V3: every start plays videos). A change goes to every project window on the playback
-// push (each video background holds its first frame) and to Home; a window opened later reads it at its page's first ask.
+// push (each video background holds its first frame); a window opened later reads it at its page's first ask. Home is not pushed
+// from here: the only setter is Home's own ask, and the controller publishes once after it (Miguel G2: this pushed it twice).
 const videoPause = createVideoPause({
   onChange: () => {
     if (playback) playback.recheck();
-    if (homeWindow.isOpen()) homeController.syncSoon();
   },
 });
 const homeController = createHomeController({
