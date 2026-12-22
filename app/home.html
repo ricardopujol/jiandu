@@ -111,8 +111,8 @@
     .switch-row { display: flex; align-items: center; gap: 10px; }
     .switch-row input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
     .switch-row label { font-size: 14px; }
-    #video-count { color: var(--dim); margin: 6px 0 0 26px; }
-    #video-count[hidden] { display: none; }
+    #moving-count { color: var(--dim); margin: 6px 0 0 26px; }
+    #moving-count[hidden] { display: none; }
     #machine-note { color: var(--accent); margin: 6px 0 0 26px; min-height: 18px; }
   </style>
 </head>
@@ -135,7 +135,7 @@
       <input id="pause-videos" type="checkbox" role="switch" disabled />
       <label for="pause-videos">Pause video backgrounds in every window</label>
     </div>
-    <p id="video-count" hidden></p>
+    <p id="moving-count" hidden></p>
     <p id="machine-note" role="status"></p>
   </main>
   <footer>Home stays open. Closing it leaves every project window as it is.</footer>

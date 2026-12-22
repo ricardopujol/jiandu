@@ -65,6 +65,15 @@ function holdsImage(state, animates) {
   return animates === true && s.lean !== true && s.videosPaused === true;
 }
 
+/**
+ * V6 (Dexter 3): what a page reports to main for Home's count: it shows a moving background now, a video (loaded, not refused) or a
+ * picture that may animate. The pause does not change it (a held background is still one the switch holds); lean does (it shows neither).
+ */
+function movesNow(facts) {
+  const f = facts && typeof facts === 'object' ? facts : {};
+  return f.lean !== true && (f.video === true || f.imageAnimates === true);
+}
+
 // The unloaded video's file waits on the element (data-bg-src) for the way back. A video with no src decodes nothing: the
 // load() after the src goes is what releases the pipeline (a paused or hidden <video> keeps its decoded buffers).
 const attr = (video, name) => (typeof video.getAttribute === 'function' ? video.getAttribute(name) : null);
@@ -198,7 +207,7 @@ function leanColourOf(theme, light) {
   return c;
 }
 
-const API = { plainColourOf, leanColourOf, shouldPlay, playbackAction, holdsImage, applyPlayback, mediaFor, fileUrl, unplayableNote, pausedNote };
+const API = { plainColourOf, leanColourOf, shouldPlay, playbackAction, holdsImage, movesNow, applyPlayback, mediaFor, fileUrl, unplayableNote, pausedNote };
 
 if (typeof module !== 'undefined' && module.exports) module.exports = API;
 else root.bgMedia = API;

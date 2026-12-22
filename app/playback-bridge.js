@@ -19,6 +19,7 @@
 
 const GET_CHANNEL = 'playback:get';
 const PUSH_CHANNEL = 'playback-state';
+const REPORT_CHANNEL = 'playback:report';     // page -> main: { moving } (V6, the several-windows form only)
 
 const bool = (fn) => {
   try {
@@ -52,8 +53,8 @@ const same = (a, b) => !!a && !!b && a.minimised === b.minimised && a.hidden ===
  * so "from this window" means "from one of its views", and a push goes to every
  * view. A push happens only when the state actually changed.
  */
-function registerPlaybackHandlers({ ipcMain, win, powerMonitor, isSender, send, winOf, videosPaused }) {
-  if (typeof winOf === 'function') return registerPlaybackForWindows({ ipcMain, powerMonitor, isSender, winOf, videosPaused });
+function registerPlaybackHandlers({ ipcMain, win, powerMonitor, isSender, send, winOf, videosPaused, onMovingChange }) {
+  if (typeof winOf === 'function') return registerPlaybackForWindows({ ipcMain, powerMonitor, isSender, winOf, videosPaused, onMovingChange });
   // the pause (#213) rides on this form too (Miguel G4): a single-window wiring must not hold a paused window's videos playing
   const read = () => readPlayback({ win, powerMonitor, videosPaused });
   let last = read();
@@ -83,12 +84,47 @@ function registerPlaybackHandlers({ ipcMain, win, powerMonitor, isSender, send, 
  * `videosPaused()` is main's pause (#213, app/video-pause.js): `recheck()` after it changes pushes it to every watched window, and a
  * window watched later reads it at its page's first ask (V3: a window opened while paused comes up paused).
  */
-function registerPlaybackForWindows({ ipcMain, powerMonitor, isSender, winOf, videosPaused }) {
+function registerPlaybackForWindows({ ipcMain, powerMonitor, isSender, winOf, videosPaused, onMovingChange }) {
   const watched = new Map();      // win -> { last, send }
+  const reports = new Map();      // a page (its webContents) -> { win, moving }: V6, what each page says it shows
   const fromWindow = (e) => !!e && typeof isSender === 'function' && isSender(e.sender) === true;
   const read = (win) => readPlayback({ win, powerMonitor, videosPaused });
 
   ipcMain.handle(GET_CHANNEL, (e) => (fromWindow(e) ? read(winOf(e.sender)) : null));
+
+  // V6 (Dexter 3, 4): how many watched windows show a moving background NOW, from the pages' own reports (a lean page unloaded its
+  // video; the engine refused one): a window counts once, whatever its views say. Null while any watched window has no live report.
+  function movingWindows() {
+    let n = 0;
+    for (const win of watched.keys()) {
+      let said = false;
+      let moving = false;
+      for (const r of reports.values()) if (r.win === win) { said = true; moving = moving || r.moving; }
+      if (!said) return null;
+      if (moving) n += 1;
+    }
+    return n;
+  }
+  let lastMoving = movingWindows();
+  const movingChanged = () => {
+    const now = movingWindows();
+    if (now === lastMoving) return;
+    lastMoving = now;
+    try { if (typeof onMovingChange === 'function') onMovingChange(); } catch { /* Home's push failing is not the windows' */ }
+  };
+  if (typeof ipcMain.on === 'function') {
+    ipcMain.on(REPORT_CHANNEL, (e, r) => {
+      if (!fromWindow(e) || !r || typeof r !== 'object' || typeof r.moving !== 'boolean') return;
+      const sender = e.sender;
+      const win = winOf(sender);
+      if (!win) return;
+      if (!reports.has(sender) && typeof sender.once === 'function') {
+        sender.once('destroyed', () => { reports.delete(sender); movingChanged(); });
+      }
+      reports.set(sender, { win, moving: r.moving });
+      movingChanged();
+    });
+  }
 
   const check = (win) => {
     const rec = watched.get(win);
@@ -109,14 +145,18 @@ function registerPlaybackForWindows({ ipcMain, powerMonitor, isSender, winOf, vi
       const events = ['minimize', 'restore', 'show', 'hide'];
       const onEvent = () => check(win);
       if (win && typeof win.on === 'function') for (const ev of events) win.on(ev, onEvent);
+      movingChanged();
       return () => {
         watched.delete(win);
+        for (const [sender, r] of [...reports]) if (r.win === win) reports.delete(sender);
         if (win && typeof win.removeListener === 'function') for (const ev of events) win.removeListener(ev, onEvent);
+        movingChanged();
       };
     },
     recheck: checkAll,
     watchedCount: () => watched.size,
+    movingWindows,
   };
 }
 
-module.exports = { readPlayback, registerPlaybackHandlers, GET_CHANNEL, PUSH_CHANNEL };
+module.exports = { readPlayback, registerPlaybackHandlers, GET_CHANNEL, PUSH_CHANNEL, REPORT_CHANNEL };

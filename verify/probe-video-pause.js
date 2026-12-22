@@ -7,22 +7,24 @@
  *   SHOTS=<dir>   where the screenshots go (default: .harness\probe-video-pause\)
  *
  *   1  a --home launch; two project windows (P, Q) opened from the probe, each with a video background (verify/fixtures/tiny.webm,
- *      in its look): both videos PLAY
+ *      in its look): both videos PLAY; a third (G) with an animated GIF (made here by ffmpeg): its window's pixels MOVE
  *   2  Home's tab row: Projects by default; Machine shows the switch with Ricardo's words, hides the filter, and the count line says
- *      "2 windows have a video background now."
- *   3  a real click on the switch: in BOTH windows the video stops (paused, frame zero, its file still loaded: the still frame shows),
- *      and the Style note names Jiandu Home
- *   4  a third window (R) opened while paused comes up paused: its video never plays, it shows its first frame; the count says 3
- *   5  the switch off: all three play again
- *   6  lean (#226 L1): every window paints the lean colour (no picture, no veil) and its video is UNLOADED (no src); back to normal it
- *      plays again. Screenshots: Home's Machine tab (paused), a paused window, a lean window
+ *      "3 windows have a moving background now." (V4, V6: the GIF moves too)
+ *   3  a real click on the switch: in BOTH video windows the video stops (paused, frame zero, its file still loaded: the still frame
+ *      shows), and the Style note names Jiandu Home. V4: G's GIF is a canvas still, and G's pixels do not change over 1 s
+ *   4  a window (R) opened while paused comes up paused: its video never plays, it shows its first frame; the count says 4
+ *   5  the switch off: every video plays again, and G's GIF moves again
+ *   6  lean (#226 L1): every window paints the lean colour (no picture, no veil) and its video is UNLOADED (no src); V6: the count
+ *      says no window moves; back to normal it plays again
+ *   7  V5: a LIGHT look (#ffffff, text #767676: Dexter 2's case) in lean: its lean colour is never darker than #ffffff and the text
+ *      keeps 4.5:1. Screenshots: Home's Machine tab (paused), a paused window, a lean window, the light look in lean
  *
  * SAFE. Scratch projects in a temp folder, the hosts' `claude` is cmd.exe, the UI state is the probe's own folder; ELECTRON_RUN_AS_NODE
  * and every CLAUDE_CUSTOM_* the probe does not set are deleted; windows are normal ones placed off the desktop, never `offscreen: true`.
  * Only this probe's own children and the hosts inside its temp folder are stopped, by pid.
  */
 
-const { execFileSync } = require('child_process');
+const { execFileSync, spawnSync } = require('child_process');
 const { spawnElectron } = require('./lib/launch-electron');
 const fs = require('fs');
 const net = require('net');
@@ -148,8 +150,17 @@ hygiene.addCleanup(killEverything);
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=probe', '-c', 'user.email=probe@example.invalid', ...args],
   { cwd, stdio: 'pipe', windowsHide: true, encoding: 'utf8' });
 
-// A container project with a video background in its look (where its window and Home read it: <dev>\.claude-custom\look.json)
-function makeProject(name, appColor) {
+// The animated GIF (V4), made locally by ffmpeg as verify/probe-lean.js makes its own: nothing downloaded
+function makeGif() {
+  const file = path.join(tmp, 'loop.gif');
+  const r = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=12:duration=2',
+    '-vf', 'split[a][b];[a]palettegen[p];[b][p]paletteuse', '-loop', '0', file], { windowsHide: true, encoding: 'utf8' });
+  return r.status === 0 ? file : null;
+}
+
+// A container project with a background in its look (where its window and Home read it: <dev>\.claude-custom\look.json): the video
+// fixture, or `media` (a file to copy, its extension kept); `extra` joins the look (a light mode, a text colour)
+function makeProject(name, appColor, { media = null, extra = {} } = {}) {
   const container = path.join(tmp, name);
   const dev = path.join(container, 'dev');
   fs.mkdirSync(dev, { recursive: true });
@@ -157,9 +168,10 @@ function makeProject(name, appColor) {
   git(dev, 'commit', '-q', '--allow-empty', '-m', 'init');
   const dir = path.join(dev, '.claude-custom');
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, 'background.webm'), fs.readFileSync(path.join(__dirname, 'fixtures', 'tiny.webm')));
+  const file = `background${media ? path.extname(media) : '.webm'}`;
+  fs.writeFileSync(path.join(dir, file), fs.readFileSync(media || path.join(__dirname, 'fixtures', 'tiny.webm')));
   fs.writeFileSync(path.join(dir, 'look.json'), JSON.stringify({ version: 1, appColor, textColor: '#e8eef5', accentColor: '#f0a040', darkness: 0.4,
-    background: { file: 'background.webm', setAt: new Date().toISOString() } }));
+    background: { file, setAt: new Date().toISOString() }, ...extra }));
   return { name, container, dev, key: normPath(container) };
 }
 
@@ -182,6 +194,51 @@ async function heldStill(app, root) {
   return !!(s && s.video && s.video.paused === true && s.video.currentTime === 0 && typeof s.video.src === 'string' && s.video.src && s.video.readyState >= 2);
 }
 
+// --- pixels: a window's own PNG, decoded here (8-bit RGB/RGBA, as capturePage writes it), so "moves" is measured on screen -----------
+function pngPixels(file) {
+  const buf = fs.readFileSync(file);
+  let at = 8; let w = 0; let h = 0; let type = 0; const idat = [];
+  while (at < buf.length) {
+    const len = buf.readUInt32BE(at); const kind = buf.toString('latin1', at + 4, at + 8); const data = buf.subarray(at + 8, at + 8 + len);
+    if (kind === 'IHDR') { w = data.readUInt32BE(0); h = data.readUInt32BE(4); type = data[9]; if (data[8] !== 8 || data[12] !== 0) throw new Error('not an 8-bit plain PNG'); }
+    if (kind === 'IDAT') idat.push(data);
+    at += 12 + len;
+  }
+  const bpp = type === 6 ? 4 : type === 2 ? 3 : 0;
+  if (!bpp) throw new Error(`PNG colour type ${type}`);
+  const raw = require('zlib').inflateSync(Buffer.concat(idat));
+  const stride = w * bpp; const out = Buffer.alloc(stride * h);
+  for (let y = 0; y < h; y++) {
+    const f = raw[y * (stride + 1)]; const row = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1));
+    for (let x = 0; x < stride; x++) {
+      const a = x >= bpp ? out[y * stride + x - bpp] : 0; const b = y > 0 ? out[(y - 1) * stride + x] : 0;
+      const c = x >= bpp && y > 0 ? out[(y - 1) * stride + x - bpp] : 0;
+      const pa = Math.abs(b - c); const pb = Math.abs(a - c); const pc = Math.abs(a + b - 2 * c);
+      const pred = [0, a, b, (a + b) >> 1, pa <= pb && pa <= pc ? a : pb <= pc ? b : c][f];
+      out[y * stride + x] = (row[x] + pred) & 255;
+    }
+  }
+  return { w, h, bpp, data: out };
+}
+// the share of a window's pixels that changed over `ms` (a channel moved by more than 24): a still background leaves only the
+// terminal's cursor; an animated one changes a large part of the window
+async function motionOf(app, root, ms = 1000) {
+  const a = path.join(tmp, `motion-a-${Date.now()}.png`); const b = path.join(tmp, `motion-b-${Date.now()}.png`);
+  const ra = await command(app, { cmd: 'screenshot', file: a, window: root });
+  await sleep(ms);
+  const rb = await command(app, { cmd: 'screenshot', file: b, window: root });
+  if (!ra || ra.ok === false || !rb || rb.ok === false) return null;
+  const x = pngPixels(a); const y = pngPixels(b);
+  if (x.w !== y.w || x.h !== y.h || x.bpp !== y.bpp) return null;
+  let changed = 0;
+  for (let i = 0; i < x.w * x.h; i++) {
+    for (let c = 0; c < 3; c++) if (Math.abs(x.data[i * x.bpp + c] - y.data[i * y.bpp + c]) > 24) { changed++; break; }
+  }
+  return changed / (x.w * x.h);
+}
+const MOVES = 0.02;      // over 2% of the window changed in 1 s: it moves
+const STILL = 0.005;     // under 0.5%: still (a cursor blink is far less)
+
 async function openOne(app, p) {
   const r = await command(app, { cmd: 'openProject', cwd: p.container });
   const root = await waitFor(() => rootOf(app, p), 90000, 500);
@@ -192,9 +249,15 @@ async function main() {
   const P = makeProject('papaya', '#2a1a40');
   const Q = makeProject('quince', '#0e3a2a');
   const R = makeProject('rowan', '#3a2a0e');
+  const gif = makeGif();
+  check('0: ffmpeg made the animated GIF (nothing downloaded)', !!gif);
+  if (!gif) return app;
+  const G = makeProject('guava', '#1a2a40', { media: gif });
+  // V5: Dexter 2's light look, #ffffff with #767676 text, a picture behind it (has-bg: the terminal is translucent over #bg)
+  const L = makeProject('lime', '#ffffff', { extra: { mode: 'light', textColor: '#767676' } });
   const now = Date.now();
   fs.writeFileSync(path.join(uiState, 'home-projects.json'), JSON.stringify({
-    version: 1, projects: [P, Q, R].map((p, i) => ({ root: p.container, lastOpened: now - (i + 1) * 1000 })), pins: [], removed: [],
+    version: 1, projects: [P, Q, R, G, L].map((p, i) => ({ root: p.container, lastOpened: now - (i + 1) * 1000 })), pins: [], removed: [],
   }));
 
   app = await launchHome();
@@ -210,6 +273,13 @@ async function main() {
   const pPlays = await waitFor(() => plays(app, p.root), 60000, 300);
   const qPlays = await waitFor(() => plays(app, q.root), 60000, 300);
   check('1: both video backgrounds PLAY', !!pPlays && !!qPlays, JSON.stringify({ p: (await bgOf(app, p.root) || {}).video, q: (await bgOf(app, q.root) || {}).video }));
+  const g = await openOne(app, G);
+  check('1: G (an animated GIF background) is open', !!g.root, JSON.stringify(g));
+  if (!g.root) return app;
+  await waitFor(async () => { const s = await bgOf(app, g.root); return s && /loop|background\.gif/.test(s.bgImage) ? s : null; }, 30000, 300);
+  await sleep(1500);
+  const gMoves = await motionOf(app, g.root);
+  check('1: G\'s window MOVES (the control: this measure sees an animated GIF)', typeof gMoves === 'number' && gMoves > MOVES, String(gMoves));
 
   // 2
   const m0 = await machine(app);
@@ -218,8 +288,8 @@ async function main() {
   check('2: the Machine tab: its panel shows, the grid and the filter do not', !!m1 && m1.ok && m1.machineShown && !m1.projectsShown && m1.filterShown === false, JSON.stringify(m1));
   check('2: ...one switch with Ricardo\'s words, off and usable', !!m1 && !!m1.switch && m1.switch.label === 'Pause video backgrounds in every window' && m1.switch.checked === false && m1.switch.disabled === false,
     JSON.stringify(m1 && m1.switch));
-  const m2 = await waitFor(async () => { const m = await machine(app); return m && m.count === '2 windows have a video background now.' ? m : null; }, 20000, 400);
-  check('2: ...and the count line: "2 windows have a video background now."', !!m2, JSON.stringify(await machine(app)));
+  const m2 = await waitFor(async () => { const m = await machine(app); return m && m.count === '3 windows have a moving background now.' ? m : null; }, 20000, 400);
+  check('2: ...and the count line: "3 windows have a moving background now." (two videos and a GIF: V4, V6)', !!m2, JSON.stringify(await machine(app)));
 
   // 3
   const m3 = await machine(app, { toggle: true });
@@ -233,6 +303,13 @@ async function main() {
   check('3: ...and stays there (currentTime still 0 a moment later)', !!pAfter && pAfter.video.currentTime === 0 && pAfter.video.paused === true, JSON.stringify(pAfter && pAfter.video));
   check('3: main told the page (playback.videosPaused) and the Style note names Jiandu Home',
     !!pAfter && pAfter.playback.videosPaused === true && /Jiandu Home/.test(String(pAfter.paused)), JSON.stringify({ playback: pAfter && pAfter.playback, note: pAfter && pAfter.paused }));
+  const gHeld = await waitFor(async () => { const s = await bgOf(app, g.root); return s && s.imageHeld === true && s.still && s.still.shown && s.bgImage === '' ? s : null; }, 10000, 200);
+  check('3: V4: G\'s GIF is held: a canvas still shows and no animated CSS image is set', !!gHeld, JSON.stringify(await bgOf(app, g.root)));
+  await sleep(500);
+  const gStill = await motionOf(app, g.root);
+  check('3: V4: ...and G\'s window pixels do not change over 1 s', typeof gStill === 'number' && gStill < STILL, String(gStill));
+  const gShot = await command(app, { cmd: 'screenshot', file: path.join(shots, 'window-gif-paused.png'), window: g.root });
+  check('3: a PNG of the paused GIF window', !!gShot && gShot.ok !== false, JSON.stringify(gShot));
   const homeShot = await command(app, { cmd: 'homeShot', file: path.join(shots, 'home-machine-paused.png') });
   check('3: a PNG of Home\'s Machine tab', !!homeShot && homeShot.ok === true && homeShot.bytes > 0, JSON.stringify(homeShot));
   const pShot = await command(app, { cmd: 'screenshot', file: path.join(shots, 'window-paused.png'), window: p.root });
@@ -246,8 +323,8 @@ async function main() {
     await sleep(1000);
     check('4: R\'s video came up paused at frame zero (never played), its still frame loaded', !!rLoaded && await heldStill(app, r.root),
       JSON.stringify((await bgOf(app, r.root) || {}).video));
-    const m4 = await waitFor(async () => { const m = await machine(app); return m && m.count === '3 windows have a video background now.' ? m : null; }, 20000, 400);
-    check('4: ...and the count says 3, the switch still on', !!m4 && m4.switch.checked === true, JSON.stringify(await machine(app)));
+    const m4 = await waitFor(async () => { const m = await machine(app); return m && m.count === '4 windows have a moving background now.' ? m : null; }, 20000, 400);
+    check('4: ...and the count says 4, the switch still on', !!m4 && m4.switch.checked === true, JSON.stringify(await machine(app)));
   }
 
   // 5
@@ -257,6 +334,10 @@ async function main() {
   const back = [];
   for (const root of roots) back.push(!!(await waitFor(() => plays(app, root), 15000, 300)));
   check('5: every window\'s video plays again', back.length === 3 && back.every(Boolean), JSON.stringify(back));
+  const gBack = await waitFor(async () => { const s = await bgOf(app, g.root); return s && s.imageHeld === false && !s.still && /background\.gif/.test(s.bgImage) ? s : null; }, 10000, 200);
+  await sleep(500);
+  const gMovesAgain = await motionOf(app, g.root);
+  check('5: G\'s GIF is the moving picture again', !!gBack && typeof gMovesAgain === 'number' && gMovesAgain > MOVES, String(gMovesAgain));
 
   // 6 (#226 L1)
   await command(app, { cmd: 'strip-lean', button: 'lean-btn', window: p.root });
@@ -282,10 +363,37 @@ async function main() {
     JSON.stringify({ colour: lp && lp.bg.colour, want: `rgb(${want.join(', ')})`, image: lp && lp.bg.shownImage, veil: lp && lp.bg.veilDisplay }));
   const lShot = await command(app, { cmd: 'screenshot', file: path.join(shots, 'window-lean-colour.png'), window: p.root });
   check('6: a PNG of a lean window', !!lShot && lShot.ok !== false, JSON.stringify(lShot));
+  const gLean = await waitFor(async () => { const l = await leanOf(app, g.root); return l && l.leanOn ? l : null; }, 15000, 300);
+  check('6: G in lean shows no picture (its GIF is neither drawn nor held)', !!gLean && gLean.bg.shownImage === 'none', JSON.stringify(gLean && gLean.bg));
+  const m6 = await waitFor(async () => { const m = await machine(app); return m && m.count === 'No window has a moving background now.' ? m : null; }, 20000, 400);
+  check('6: V6: the count reads the windows: every one is lean, so "No window has a moving background now."', !!m6, JSON.stringify(await machine(app)));
   await command(app, { cmd: 'strip-lean', button: 'lean-back', window: p.root });
   const after = [];
   for (const root of roots) after.push(!!(await waitFor(() => plays(app, root), 20000, 300)));
   check('6: back to normal, every video has its file back and plays', after.every(Boolean), JSON.stringify(after));
+  const m6b = await waitFor(async () => { const m = await machine(app); return m && m.count === '4 windows have a moving background now.' ? m : null; }, 20000, 400);
+  check('6: V6: ...and the count is 4 again', !!m6b, JSON.stringify(await machine(app)));
+
+  // 7 (V5, Dexter 2): the light look in lean, set here, not picked at random
+  const l = await openOne(app, L);
+  check('7: L (a light look, #ffffff with #767676 text) is open', !!l.root, JSON.stringify(l));
+  if (l.root) {
+    await waitFor(async () => { const s = await leanOf(app, l.root); return s && s.bg.hasBg ? s : null; }, 30000, 300);
+    await command(app, { cmd: 'strip-lean', button: 'lean-btn', window: l.root });
+    const ll = await waitFor(async () => { const s = await leanOf(app, l.root); return s && s.leanOn && s.bg.shownImage === 'none' ? s : null; }, 15000, 300);
+    const lin = (c) => { const v = c / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+    const lum = ([r, g2, b]) => 0.2126 * lin(r) + 0.7152 * lin(g2) + 0.0722 * lin(b);
+    const hexRgb = (h) => (/^#[0-9a-f]{6}$/i.test(h || '') ? [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)) : []);
+    const col = ll ? rgbOf(ll.bg.colour) : [];
+    const fg = ll && ll.termTheme ? hexRgb(ll.termTheme.foreground) : [];
+    const ratio = col.length === 3 && fg.length === 3 ? (Math.max(lum(col), lum(fg)) + 0.05) / (Math.min(lum(col), lum(fg)) + 0.05) : 0;
+    check('7: V5: the light lean colour is never darker than #ffffff, and the terminal text keeps 4.5:1 on it',
+      col.length === 3 && lum(col) >= lum([255, 255, 255]) - 1e-9 && ratio >= 4.5,
+      JSON.stringify({ colour: ll && ll.bg.colour, text: ll && ll.termTheme, ratio: ratio.toFixed(2) }));
+    const llShot = await command(app, { cmd: 'screenshot', file: path.join(shots, 'window-lean-light.png'), window: l.root });
+    check('7: a PNG of the light look in lean', !!llShot && llShot.ok !== false, JSON.stringify(llShot));
+    await command(app, { cmd: 'strip-lean', button: 'lean-back', window: l.root });
+  }
   return app;
 }
 

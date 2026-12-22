@@ -9,7 +9,7 @@
  *                          page's own state (H-PR3): the card asking "Stop 2 sessions in viral? Stop / Cancel" (H8, no popup), the
  *                          open New lane form (a type prefix and a name), and each card's last note ("Stopped 2 sessions.")
  *   summaryText(summary)   "2 open · 1 needs you"
- *   videoCountText(n)      the Machine tab's line (#213 V1): "2 windows have a video background now.", '' for no real count
+ *   movingCountText(n)     the Machine tab's line (#213 V1, V4, V6): "2 windows have a moving background now.", '' for no real count
  *   (start also wires the tab row, Projects and Machine, and the Machine tab's "Pause video backgrounds in every window" switch)
  *   usedText(t, now)       "used 5 min ago", '' for no time (never "0")
  *   clickTarget(el)        { action, key, lane? } for a card's button or lane, else null
@@ -70,10 +70,10 @@ function stateText(c) {
 }
 
 // #213 V1: the Machine tab's count line. Only a real count is said; anything else is no line (never a 0 that is not known).
-function videoCountText(n) {
+function movingCountText(n) {
   if (!isCount(n)) return '';
-  if (n === 0) return 'No window has a video background now.';
-  return n === 1 ? '1 window has a video background now.' : `${n} windows have a video background now.`;
+  if (n === 0) return 'No window has a moving background now.';
+  return n === 1 ? '1 window has a moving background now.' : `${n} windows have a moving background now.`;
 }
 
 function summaryText(s) {
@@ -516,13 +516,13 @@ function start(doc, home, { loadStill: makeStill = loadStill } = {}) {
     });
   }
   const pauseSwitch = doc.getElementById('pause-videos');
-  const countLine = doc.getElementById('video-count');
+  const countLine = doc.getElementById('moving-count');
   const machineNote = doc.getElementById('machine-note');
-  let machine = null;            // main's last word: { videosPaused, videoWindows } or null
+  let machine = null;            // main's last word: { videosPaused, movingWindows } or null
   let asking = false;
   function paintMachine() {
     if (countLine) {
-      const text = videoCountText(machine && machine.videoWindows);
+      const text = movingCountText(machine && machine.movingWindows);
       countLine.textContent = text;
       countLine.hidden = !text;
     }
@@ -683,7 +683,7 @@ function start(doc, home, { loadStill: makeStill = loadStill } = {}) {
   doc.getElementById('choose').addEventListener('click', () => home.act({ action: 'choose-folder' }));
 }
 
-const API = { cleanupHtml, cardsHtml, summaryText, videoCountText, usedText, stateText, clickTarget, start, hexOf, stillBox, loadStill, STILL_AT, STILL_W, STILL_H,
+const API = { cleanupHtml, cardsHtml, summaryText, movingCountText, usedText, stateText, clickTarget, start, hexOf, stillBox, loadStill, STILL_AT, STILL_W, STILL_H,
   STILL_SPARE_BYTES, MAX_DARKNESS, HOME_STATUS };
 
 if (typeof module !== 'undefined' && module.exports) module.exports = API;

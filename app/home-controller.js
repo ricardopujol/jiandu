@@ -54,8 +54,8 @@
  * projectOf, exists, keyOf, labelOf, push(payload), effects { open(cwd), goTo(root),
  * closeWindow(root), showInExplorer(root), chooseFolder(), askStop(key), stopSessions(key, token), newLane(root, branch)
  * (app/home-actions.js) }, now(), log; optional defer(fn), later(ms, fn) (an unref'd setTimeout), onSourcesChanged(),
- * machine { videosPaused(), setVideosPaused(on) -> { ok } } (#213: the payload's `machine` is { videosPaused, videoWindows: n | null },
- * videoWindowCount; without it there is no `machine` field and the ask is refused).
+ * machine { videosPaused(), setVideosPaused(on) -> { ok }, movingWindows() -> n | null } (#213: the payload's `machine` is { videosPaused, movingWindows: n | null },
+ * the windows' own reports, V6; without it there is no `machine` field and the ask is refused).
  */
 
 const path = require('path');
@@ -91,24 +91,6 @@ function lookFor(lookOf, c) {
   let look = null;
   try { look = lookOf(c); } catch { look = null; }
   return isObj(look) ? { look } : {};
-}
-
-/**
- * #213 V1: how many project windows have a video background now: the OPEN cards (one window per project) whose look's picture is a
- * video. Null, so the page shows no line, while any open card's look is not known (not read yet, or a read that threw): never a 0
- * that is not known. Every look known and none a video is a real 0.
- */
-function videoWindowCount(cards, lookOf) {
-  if (!Array.isArray(cards)) return null;
-  let n = 0;
-  for (const c of cards) {
-    if (!isObj(c) || c.state !== 'open') continue;
-    let look = null;
-    try { look = lookOf(c); } catch { return null; }
-    if (!isObj(look)) return null;
-    if (isObj(look.picture) && look.picture.kind === 'video') n += 1;
-  }
-  return n;
 }
 
 function pagePayload(model, filter, now, stopping = new Set(), cleanupOf = () => null, lookOf = () => null, machine = null) {
@@ -287,7 +269,11 @@ function createHomeController(deps) {
     if (!isObj(m) || typeof m.videosPaused !== 'function') return null;
     let paused = false;
     try { paused = m.videosPaused() === true; } catch { paused = false; }
-    return { videosPaused: paused, videoWindows: videoWindowCount(built && built.cards, lookOf) };
+    // V6 (Dexter 3, 4): the windows' own reports (app/playback-bridge.js movingWindows), never the look files: a lean window or a
+    // refused video shows nothing that moves. Anything but a whole count is not known: null, so the page shows no line.
+    let moving = null;
+    try { moving = typeof m.movingWindows === 'function' ? m.movingWindows() : null; } catch { moving = null; }
+    return { videosPaused: paused, movingWindows: isCount(moving) ? moving : null };
   }
 
   function publish() {
@@ -533,4 +519,4 @@ function createHomeController(deps) {
   return { sync, syncSoon, track, refresh, act, model, closed, recentsNow };
 }
 
-module.exports = { createHomeController, pagePayload, videoWindowCount, windowFacts, sessionFacts, EMPTY_TEXT, WIRED_ACTIONS, RECENTS_MAX_AGE_MS, RECENTS_FOR_IDLE_MS, LEAVE_HOLD_MS, LEAVE_HOLD_MAX_MS, KEPT_FACTS_MAX_MS, MAX_FILTER, NOT_WRITTEN };
+module.exports = { createHomeController, pagePayload, windowFacts, sessionFacts, EMPTY_TEXT, WIRED_ACTIONS, RECENTS_MAX_AGE_MS, RECENTS_FOR_IDLE_MS, LEAVE_HOLD_MS, LEAVE_HOLD_MAX_MS, KEPT_FACTS_MAX_MS, MAX_FILTER, NOT_WRITTEN };

@@ -5751,6 +5751,18 @@ function syncBackgroundPlayback() {
   if (bgVideoEl) bgMedia.applyPlayback(bgVideoEl, backgroundPlaybackState());
   syncBackgroundImage();
   showPausedNote();
+  reportMoving();
+}
+
+// V6 (Dexter 3, 4): this page tells main whether it shows a moving background now, for Jiandu Home's count (app/playback-bridge.js):
+// a video it has (a refused one is removed) or a picture that may animate; lean shows neither. Only a change is sent.
+let movingReported = null;
+function reportMoving() {
+  if (!window.harness || !window.harness.playback || typeof window.harness.playback.report !== 'function') return;
+  const moving = bgMedia.movesNow({ lean: leanOn, video: !!bgVideoEl, imageAnimates: !!bgImageUrl && leanDisplay.mayAnimate(bgImageUrl) });
+  if (moving === movingReported) return;
+  movingReported = moving;
+  window.harness.playback.report(moving);
 }
 
 // Why a video background is standing still, in the Style tab: only while there IS a
@@ -5787,6 +5799,7 @@ function removeBackgroundVideo() {
   bgVideoEl.remove();
   bgVideoEl = null;
   showPausedNote();
+  reportMoving();
 }
 
 function showBackgroundVideo(url) {
@@ -5912,6 +5925,7 @@ function paintBackgroundImage(url) {
   const bgEl = document.getElementById('bg');
   clearBackgroundStill();
   bgImageUrl = url;
+  reportMoving();
   bgImageHeld = !!url && imageHeldNow(url);
   if (!bgImageHeld) { bgEl.style.backgroundImage = url ? `url("${url}")` : ''; return; }
   bgEl.style.backgroundImage = '';

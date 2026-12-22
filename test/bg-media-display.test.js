@@ -326,3 +326,13 @@ test('V4 PROPERTY: an image is held exactly when paused, not lean, and it may an
     assert.strictEqual(holdsImage({ ...BASE, videosPaused, lean }, animates), videosPaused === true && lean !== true && animates === true);
   }));
 });
+
+test('V6: movesNow: what a page reports to Home: a video or an animated picture it shows; lean shows neither', () => {
+  const { movesNow } = require('../app/bg-media-display');
+  assert.strictEqual(movesNow({ lean: false, video: true, imageAnimates: false }), true);
+  assert.strictEqual(movesNow({ lean: false, video: false, imageAnimates: true }), true, 'a GIF moves (and the pause holds it)');
+  assert.strictEqual(movesNow({ lean: false, video: false, imageAnimates: false }), false, 'a JPEG, Plain colour or none');
+  assert.strictEqual(movesNow({ lean: true, video: true, imageAnimates: true }), false, 'lean: the video is unloaded, no picture shows');
+  assert.strictEqual(movesNow({ video: 'yes' }), false);
+  assert.strictEqual(movesNow(null), false);
+});

@@ -29,11 +29,25 @@ test('a change is pushed to every watched window; Home gets ONE push per toggle,
 });
 
 test('the playback push carries the pause, so a window opened later asks it on load (V3)', () => {
-  assert.match(MAIN, /registerPlaybackHandlers\(\{[\s\S]{0,200}?videosPaused: \(\) => videoPause\.get\(\) \}\)/);
+  assert.match(MAIN, /registerPlaybackHandlers\(\{[\s\S]{0,400}?videosPaused: \(\) => videoPause\.get\(\) \}\)/);
 });
 
-test('Home\'s controller gets the pause as its machine deps', () => {
-  assert.match(MAIN, /machine: \{ videosPaused: \(\) => videoPause\.get\(\), setVideosPaused: \(on\) => videoPause\.set\(on\) \}/);
+test('Home\'s controller gets the pause and the windows\' own count as its machine deps (V6)', () => {
+  assert.match(MAIN, /machine: \{ videosPaused: \(\) => videoPause\.get\(\), setVideosPaused: \(on\) => videoPause\.set\(on\),\s*movingWindows: \(\) => \(playback \? playback\.movingWindows\(\) : null\) \}/);
+});
+
+test('V6 (Dexter 3, 4): each page reports what it shows; a change in the count is pushed to an open Home', () => {
+  assert.match(MAIN, /registerPlaybackHandlers\(\{[\s\S]{0,300}?onMovingChange: \(\) => \{ if \(homeWindow\.isOpen\(\)\) homeController\.syncSoon\(\); \},/);
+  const preload = fs.readFileSync(path.join(__dirname, '..', 'app', 'preload.js'), 'utf8');
+  assert.match(preload, /report: \(moving\) => ipcRenderer\.send\('playback:report', \{ moving: moving === true \}\)/);
+  const fn = RENDERER.slice(RENDERER.indexOf('function reportMoving()'), RENDERER.indexOf('function pausedNoteText'));
+  assert.ok(fn.length > 100, 'the slice found the function');
+  assert.match(fn, /bgMedia\.movesNow\(\{ lean: leanOn, video: !!bgVideoEl, imageAnimates: !!bgImageUrl && leanDisplay\.mayAnimate\(bgImageUrl\) \}\)/);
+  assert.match(fn, /if \(moving === movingReported\) return;/, 'only a change is sent');
+  // every place the layer changes says so: the play rule (lean, the pause), a video removed (refused, replaced), an image painted
+  assert.match(RENDERER, /function syncBackgroundPlayback\(\) \{[\s\S]*?reportMoving\(\);\s*\}/);
+  assert.match(RENDERER, /function removeBackgroundVideo\(\) \{[\s\S]*?bgVideoEl = null;\s*showPausedNote\(\);\s*reportMoving\(\);\s*\}/);
+  assert.match(RENDERER, /bgImageUrl = url;\s*reportMoving\(\);/);
 });
 
 test('the page feeds the play rule main\'s pause and lean itself (#226: no video at all while lean)', () => {

@@ -25,11 +25,11 @@ function livePage(answer = () => ({ ok: true })) {
 const settle = () => new Promise((r) => setImmediate(r));
 const payload = (machine) => ({ cards: [], summary: { open: 0, needs: 0, total: 0, shown: 0 }, filter: '', empty: 'No projects yet.', now: 1, ...(machine ? { machine } : {}) });
 
-test('videoCountText: one, many, a real none; an unknown or odd count is no line', () => {
-  assert.strictEqual(D.videoCountText(1), '1 window has a video background now.');
-  assert.strictEqual(D.videoCountText(3), '3 windows have a video background now.');
-  assert.strictEqual(D.videoCountText(0), 'No window has a video background now.');
-  for (const odd of [null, undefined, -1, 1.5, NaN, '2']) assert.strictEqual(D.videoCountText(odd), '', String(odd));
+test('movingCountText (V4, V6: a GIF moves too): one, many, a real none; an unknown or odd count is no line', () => {
+  assert.strictEqual(D.movingCountText(1), '1 window has a moving background now.');
+  assert.strictEqual(D.movingCountText(3), '3 windows have a moving background now.');
+  assert.strictEqual(D.movingCountText(0), 'No window has a moving background now.');
+  for (const odd of [null, undefined, -1, 1.5, NaN, '2']) assert.strictEqual(D.movingCountText(odd), '', String(odd));
 });
 
 test('the tab row: Projects is the default; Machine shows its panel and hides the grid, the filter and the folder button', () => {
@@ -56,20 +56,20 @@ test('the switch has Ricardo\'s words and follows main\'s state from every push'
   const sw = doc.getElementById('pause-videos');
   assert.match(doc.querySelector('label[for="pause-videos"]').textContent, /Pause video backgrounds in every window/);
   assert.strictEqual(sw.getAttribute('role'), 'switch');
-  p.onModel(payload({ videosPaused: true, videoWindows: 2 }));
+  p.onModel(payload({ videosPaused: true, movingWindows: 2 }));
   assert.strictEqual(sw.checked, true);
   assert.strictEqual(sw.disabled, false);
-  p.onModel(payload({ videosPaused: false, videoWindows: 2 }));
+  p.onModel(payload({ videosPaused: false, movingWindows: 2 }));
   assert.strictEqual(sw.checked, false);
 });
 
 test('the count line: main\'s count in words; a null count hides the line (never a 0 it does not know)', () => {
   const p = livePage();
-  const line = p.doc.getElementById('video-count');
-  p.onModel(payload({ videosPaused: false, videoWindows: 2 }));
-  assert.strictEqual(line.textContent, '2 windows have a video background now.');
+  const line = p.doc.getElementById('moving-count');
+  p.onModel(payload({ videosPaused: false, movingWindows: 2 }));
+  assert.strictEqual(line.textContent, '2 windows have a moving background now.');
   assert.strictEqual(line.hidden, false);
-  p.onModel(payload({ videosPaused: false, videoWindows: null }));
+  p.onModel(payload({ videosPaused: false, movingWindows: null }));
   assert.strictEqual(line.hidden, true);
   assert.strictEqual(line.textContent, '');
 });
@@ -77,7 +77,7 @@ test('the count line: main\'s count in words; a null count hides the line (never
 test('a click asks main with a real boolean; a refusal puts the switch back and says why', async () => {
   const p = livePage((m) => (m.on === true ? { ok: false, error: 'the pause was not set' } : { ok: true }));
   const { doc } = p;
-  p.onModel(payload({ videosPaused: false, videoWindows: 1 }));
+  p.onModel(payload({ videosPaused: false, movingWindows: 1 }));
   const sw = doc.getElementById('pause-videos');
   sw.click();
   assert.deepStrictEqual(p.acts, [{ action: 'videos-paused', on: true }]);
@@ -91,14 +91,14 @@ test('a click asks main with a real boolean; a refusal puts the switch back and 
 test('a push while the ask is out does not flip the switch under the click; the answer settles it', async () => {
   let answer = null;
   const p = livePage(() => new Promise((r) => { answer = r; }));
-  p.onModel(payload({ videosPaused: false, videoWindows: 1 }));
+  p.onModel(payload({ videosPaused: false, movingWindows: 1 }));
   const sw = p.doc.getElementById('pause-videos');
   sw.click();
-  p.onModel(payload({ videosPaused: false, videoWindows: 1 }));
+  p.onModel(payload({ videosPaused: false, movingWindows: 1 }));
   assert.strictEqual(sw.checked, true, 'the stale push waits for the answer');
   answer({ ok: true });
   await settle();
-  p.onModel(payload({ videosPaused: true, videoWindows: 1 }));
+  p.onModel(payload({ videosPaused: true, movingWindows: 1 }));
   assert.strictEqual(sw.checked, true);
   assert.strictEqual(p.doc.getElementById('machine-note').textContent, '');
 });
@@ -107,7 +107,7 @@ test('a payload with no machine facts (an older main) leaves the switch off and 
   const p = livePage();
   p.onModel(payload(null));
   assert.strictEqual(p.doc.getElementById('pause-videos').disabled, true);
-  assert.strictEqual(p.doc.getElementById('video-count').hidden, true);
+  assert.strictEqual(p.doc.getElementById('moving-count').hidden, true);
 });
 
 test('the tab row keys (Miguel G5): arrows move and wrap, Home goes to the first tab, End to the last; each takes focus', () => {

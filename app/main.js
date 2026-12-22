@@ -562,7 +562,8 @@ const videoPause = createVideoPause({
 const homeController = createHomeController({
   record: homeRecord,
   cleanup: worktreeCleanup,
-  machine: { videosPaused: () => videoPause.get(), setVideosPaused: (on) => videoPause.set(on) },
+  machine: { videosPaused: () => videoPause.get(), setVideosPaused: (on) => videoPause.set(on),
+    movingWindows: () => (playback ? playback.movingWindows() : null) },
   readRecents: () => readRecentsOffThread({ projectsDir: readSeams(process.env).projectsDir || undefined, limit: HOME_RECENTS }),
   // each LIVE project window's tabs, needs and lanes (app/home-controller.js windowFacts; a dead registered window is closed: Dexter 8)
   windows: () => windowFacts(registry.list(), needsYouKeys),
@@ -1024,8 +1025,10 @@ function registerIpc() {
 
   // Backlog #34: the background video plays only while the window is on screen and on mains.
   // Main reports the facts only it knows (minimised, hidden, on battery); the page decides. One registration; each window is watched.
-  // #213 V2: main's video pause rides on the same push (app/video-pause.js)
+  // #213 V2: main's video pause rides on the same push (app/video-pause.js). V6: each page reports whether it shows a moving background;
+  // a change in how many windows do is pushed to Home, whose Machine tab counts them.
   playback = registerPlaybackHandlers({ ipcMain, powerMonitor, isSender: isTabView, winOf: (sender) => { const p = viewOwner(sender); return p ? p.win : null; },
+    onMovingChange: () => { if (homeWindow.isOpen()) homeController.syncSoon(); },
     videosPaused: () => videoPause.get() });
   registry.forEach(watchPlayback);      // a window made before this ran (every later one is watched from its onWindowCreated)
 

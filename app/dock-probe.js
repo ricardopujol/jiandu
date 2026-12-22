@@ -1607,6 +1607,9 @@ function install() {
             muted: v.muted, loop: v.loop, src: v.getAttribute('src'), rect: rectOf(v) } : null,
           hasBg: document.body.classList.contains('has-bg'), hasCustomBg: document.body.classList.contains('has-custom-bg'),
           bgImage: document.getElementById('bg').style.backgroundImage,
+          // #213 V4: the pause's canvas still of an animated picture (renderer.js paintBackgroundImage), or null
+          still: bgStillEl ? { width: bgStillEl.width, height: bgStillEl.height, shown: getComputedStyle(bgStillEl).display !== 'none' } : null,
+          imageHeld: bgImageHeld,
           veil: parseFloat(getComputedStyle(document.getElementById('bg'), '::after').opacity),
           note: note ? note.textContent : null, error: err ? err.textContent : null,
           paused: (() => { const p = document.getElementById('style-bg-paused'); return p && !p.hidden ? p.textContent : null; })(),
@@ -1636,7 +1639,7 @@ function install() {
           bg: {
             plainColour: plainColourOn, hasPlainClass: document.body.classList.contains('has-plain-colour'),
             hasBg: document.body.classList.contains('has-bg'), hasCustomBg: document.body.classList.contains('has-custom-bg'),
-            video: !!bgVideoEl, still: false, image: bgEl.style.backgroundImage,
+            video: !!bgVideoEl, still: !!bgStillEl, image: bgEl.style.backgroundImage,
             color: getComputedStyle(bgEl).backgroundColor, veil: parseFloat(getComputedStyle(bgEl, '::after').opacity),
             appColor: css.getPropertyValue('--bg').trim(), darkness: css.getPropertyValue('--bg-darkness').trim(),
             veilColor: getComputedStyle(bgEl, '::after').backgroundColor,

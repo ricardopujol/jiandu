@@ -194,7 +194,7 @@ function homeProbeApi({ homeWindow, showHome, metrics = () => [] }) {
         if (tab) { const t = document.querySelector('#tabs [data-tab=' + JSON.stringify(tab) + ']'); if (!t) return null; t.click(); }
         const sw = document.getElementById('pause-videos');
         if (${toggle === true} && sw) sw.click();
-        const line = document.getElementById('video-count');
+        const line = document.getElementById('moving-count');
         const filter = document.getElementById('filter');
         return { ok: true, tab: document.body.getAttribute('data-tab'), machineShown: !document.getElementById('machine-panel').hidden,
           projectsShown: !document.getElementById('projects-panel').hidden, filterShown: getComputedStyle(filter).display !== 'none',

@@ -205,3 +205,83 @@ test('G4: the single-window form answers and pushes videosPaused; its recheck() 
   reg.recheck();
   assert.strictEqual(sent.length, 1, 'nothing changed: no second push');
 });
+
+// --- V6 (Dexter 3, 4): Home's count reads what the windows REPORT, never what their look files say --------------------------------
+
+const { REPORT_CHANNEL } = require('../app/playback-bridge');
+
+function reportingWindows() {
+  const ipc = fakeIpc();
+  ipc.on = (ch, fn) => { ipc.handlers[ch] = fn; };
+  const changes = [];
+  const reg = registerPlaybackHandlers({
+    ipcMain: ipc, powerMonitor: fakePower(), isSender: (s) => !!s && s.ours !== false, winOf: (sender) => sender.win,
+    videosPaused: () => false, onMovingChange: () => changes.push(reg.movingWindows()),
+  });
+  const view = (win) => { const v = new EventEmitter(); v.win = win; return v; };
+  const report = (sender, r) => ipc.handlers[REPORT_CHANNEL]({ sender }, r);
+  return { reg, view, report, changes };
+}
+
+test('V6: the count is the watched windows whose page reports a moving background; null until every window has reported', () => {
+  const { reg, view, report, changes } = reportingWindows();
+  assert.strictEqual(reg.movingWindows(), 0, 'no window: a real 0');
+  const p = fakeWin(); const q = fakeWin();
+  reg.watch(p, () => {}); reg.watch(q, () => {});
+  assert.strictEqual(reg.movingWindows(), null, 'no page has said: not known, never 0');
+  const pv = view(p); const qv = view(q);
+  report(pv, { moving: true });
+  assert.strictEqual(reg.movingWindows(), null, 'q has not said');
+  report(qv, { moving: false });
+  assert.strictEqual(reg.movingWindows(), 1);
+  report(qv, { moving: true });
+  assert.strictEqual(reg.movingWindows(), 2);
+  report(pv, { moving: false });       // p went lean (its video unloaded) or the engine refused its video
+  assert.strictEqual(reg.movingWindows(), 1);
+  assert.deepStrictEqual(changes, [null, 1, 2, 1], 'told only when the count changed (the first watch made it unknown)');
+});
+
+test('V6: a window counts once whatever its views say; a closed view or an unwatched window stops counting', () => {
+  const { reg, view, report, changes } = reportingWindows();
+  const p = fakeWin();
+  const unwatch = reg.watch(p, () => {});
+  const a = view(p); const b = view(p);
+  report(a, { moving: true }); report(b, { moving: true });
+  assert.strictEqual(reg.movingWindows(), 1);
+  a.emit('destroyed');
+  assert.strictEqual(reg.movingWindows(), 1, 'b still moves');
+  b.emit('destroyed');
+  assert.strictEqual(reg.movingWindows(), null, 'no live view has said');
+  report(view(p), { moving: true });
+  unwatch();
+  assert.strictEqual(reg.movingWindows(), 0);
+  assert.strictEqual(changes[changes.length - 1], 0);
+});
+
+test('V6: a report that is not a real boolean, from a stranger, or from no window is ignored', () => {
+  const { reg, view, report } = reportingWindows();
+  const p = fakeWin();
+  reg.watch(p, () => {});
+  for (const odd of [{ moving: 'yes' }, { moving: 1 }, null, 'x', {}]) report(view(p), odd);
+  assert.strictEqual(reg.movingWindows(), null);
+  const stranger = view(p); stranger.ours = false;
+  report(stranger, { moving: true });
+  assert.strictEqual(reg.movingWindows(), null);
+  report(view(null), { moving: true });
+  assert.strictEqual(reg.movingWindows(), null);
+});
+
+test('V6 PROPERTY: the count is null or 0..watched, and null exactly when a watched window has no live report', () => {
+  fc.assert(fc.property(fc.array(fc.array(fc.constantFrom(true, false, 'none'), { maxLength: 3 }), { maxLength: 5 }), (wins) => {
+    const { reg, view, report } = reportingWindows();
+    for (const views of wins) {
+      const w = fakeWin();
+      reg.watch(w, () => {});
+      for (const v of views) if (v !== 'none') report(view(w), { moving: v });
+    }
+    const n = reg.movingWindows();
+    const said = wins.map((views) => views.filter((v) => v !== 'none'));
+    if (said.some((v) => v.length === 0)) { assert.strictEqual(n, null); return; }
+    assert.strictEqual(n, said.filter((v) => v.includes(true)).length);
+  }));
+});
