@@ -152,6 +152,22 @@ test('setFocusMode repaints the last payload it is given', () => {
   assert.deepStrictEqual(keysOf(doc), ['a', 'a#shell']);
 });
 
+test('a tab that ended during focus mode does not fade out as a late ghost when focus mode ends (Miguel G4)', () => {
+  const restore = strip.fade.use({ schedule: () => {} });
+  try {
+    const doc = fakeDoc();
+    const both = { model: [entry({ key: 'a', selected: true }), entry({ key: 'b' })], mode: 'tabs' };
+    const onlyA = { model: [entry({ key: 'a', selected: true })], mode: 'tabs' };
+    paint(doc, both, bridgeSpy());
+    assert.deepStrictEqual(keysOf(doc), ['a', 'b']);
+    setFocusMode(doc, true, both, bridgeSpy());
+    paint(doc, onlyA, bridgeSpy());   // b ends while the row is up
+    setFocusMode(doc, false, onlyA, bridgeSpy());
+    assert.deepStrictEqual(keysOf(doc), ['a'], 'no ghost of b');
+    assert.ok(!doc.byId.tabs.children.some(t => classesOf(t).includes('leaving')));
+  } finally { restore(); }
+});
+
 test('C3/C12: paintFrame sets the row\'s colours from #rrggbb only, and null puts the strip\'s own back', () => {
   const doc = fakeDoc();
   assert.strictEqual(paintFrame(doc, { bg: '#123456', text: '#ABCDEF' }), true);

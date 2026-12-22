@@ -536,6 +536,9 @@ function paintFocus(doc, payload, bridge, capacity = null, prevMore = -1) {
 /** Focus mode on or off (only a real true is on): the body class, and a repaint of `payload` when one is given. */
 function setFocusMode(doc, on, payload, bridge) {
   focusState.on = on === true;
+  // The focus row paints past withGhosts, so what the strip last showed is stale on either side of the switch: forget it, or a
+  // tab that ended during focus mode fades out as a late ghost when it ends (Miguel G4).
+  fadeState.prevKeys = []; fadeState.prevLabels = new Map(); fadeState.ghosts = [];
   if (doc && doc.body && doc.body.classList) doc.body.classList.toggle('focus-mode', focusState.on);
   if (doc && payload) paint(doc, payload, bridge);
 }
