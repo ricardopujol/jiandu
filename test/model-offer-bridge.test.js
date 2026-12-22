@@ -250,6 +250,59 @@ test('watchModelOffer: a folder that cannot be watched is retried; the first goo
   assert.strictEqual(clock.live.size, 0);
 });
 
+// Miguel r2 L1: a GET (snapshot) in this main must not hide another main's write from this main's store watch.
+test('changedElsewhere: another main\'s dismiss stays a change after this main reads the record', () => {
+  const store = fakeStore();
+  const dir = folderWith({ 'a-cc.json': catalog(1) });
+  const a = bridge.createModelOffer({ store, dir, env: {}, now: () => 1 });
+  const b = bridge.createModelOffer({ store, dir, env: {}, now: () => 1 });
+  a.snapshot();                                          // A writes the seen record
+  assert.strictEqual(a.changedElsewhere(), false, 'its own write is an echo');
+  b.dismiss('claude-opus-5-6');                          // the other window's Not now
+  a.snapshot();                                          // one of A's tabs opens the menu
+  assert.strictEqual(a.changedElsewhere(), true);
+});
+
+// Miguel r2 L2: a store poll that reads busy looks again; the change is pushed once the record reads.
+test('watchModelOffer: a busy store read is checked again, and the change is then pushed', () => {
+  const store = fakeStore();
+  const offer = bridge.createModelOffer({ store, dir: folderWith({ 'a-cc.json': catalog(1) }), env: {}, now: () => 1 });
+  offer.snapshot();
+  const clock = manualTimers();
+  const pushed = [];
+  let storeListener = null;
+  const stop = bridge.watchModelOffer({
+    dir: 'x', storeFile: 'S:/f.json', offer, send: (ch, v) => pushed.push(v), setTimer: clock.setTimer, clearTimer: clock.clearTimer,
+    watch: () => ({ close() {} }), watchFile: (f, o, fn) => { storeListener = fn; }, unwatchFile: () => {},
+  });
+  store.data[bridge.OFFER_KEY] = { ...store.data[bridge.OFFER_KEY], dismissed: ['claude-opus-5-6'] };
+  store.status = 'unreadable';
+  storeListener();
+  assert.strictEqual(clock.live.size, 1, 'one re-check is waiting');
+  store.status = null;
+  clock.run();                                           // the re-check reads it: changed, so a read is due
+  clock.run();                                           // the debounced push
+  assert.strictEqual(pushed.length, 1);
+  assert.deepStrictEqual(pushed[0].dismissed, ['claude-opus-5-6']);
+  store.status = 'unreadable';
+  storeListener();
+  for (let i = 0; i < 10; i++) clock.run();
+  assert.strictEqual(clock.live.size, 0, 'a store that stays busy is looked at a few times, then left to the next write');
+  stop();
+});
+
+// Miguel r2 L3: the catalogue is read before the record, so the record's read and the seen write are next to each other.
+test('snapshot: the catalogue is read before the record', () => {
+  const order = [];
+  const store = fakeStore();
+  const readState = store.readState.bind(store);
+  store.readState = (n) => { order.push('record'); return readState(n); };
+  const dir = folderWith({ 'a-cc.json': catalog(1) });
+  const spyFs = { ...fs, readdirSync: (d) => { order.push('catalogue'); return fs.readdirSync(d); } };
+  bridge.createModelOffer({ store, dir, env: {}, now: () => 1, fs: spyFs }).snapshot();
+  assert.deepStrictEqual(order, ['catalogue', 'record']);
+});
+
 test('watchModelOffer: a watch that dies is armed again', () => {
   const offer = bridge.createModelOffer({ store: fakeStore(), dir: folderWith({}), env: {}, now: () => 1 });
   const clock = manualTimers();

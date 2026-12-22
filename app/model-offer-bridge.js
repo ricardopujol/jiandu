@@ -29,6 +29,7 @@ const DISMISS_CHANNEL = 'modelOffer:dismiss';
 const PUSH_CHANNEL = 'model-offer';
 const DEBOUNCE_MS = 400;
 const WATCH_RETRY_MS = 30000;
+const STORE_RECHECKS = 5;
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
 
 function catalogDir({ env = process.env } = {}) {
@@ -107,12 +108,14 @@ function createModelOffer({ store, dir, env = process.env, now = Date.now, fs = 
   }
 
   /** `{ view, seen, dismissed }` read fresh (launch, menu open, file change), or null when the record can't be trusted. */
+  // The catalogue first, then the record (PR #291 Miguel r2 L3): the record's read and the seen write stay next to each
+  // other, so another main's dismiss can't land in the gap a folder read leaves. Reading never sets `lastRecordKey`
+  // (L1): only this main's own write is an echo, so a GET can't hide another main's change from this main's other tabs.
   function snapshot() {
+    const view = readView();
     const state = readRecord();
     if (!state) return null;
     saidUnreadable = false;
-    lastRecordKey = JSON.stringify(state);
-    const view = readView();
     const seen = cat.updateSeen(state.seen, view, now());
     if (JSON.stringify(seen) !== JSON.stringify(state.seen)) save({ ...state, seen });
     return { view, seen, dismissed: state.dismissed };
@@ -127,10 +130,11 @@ function createModelOffer({ store, dir, env = process.env, now = Date.now, fs = 
     return snapshot();
   }
 
-  /** Did the record change since this main last read or wrote it? An unreadable one did not, as far as we know. */
+  /** Is the record different from this main's own last write? null: it can't be read now, so nobody knows (L2). */
   function changedElsewhere() {
     const state = readRecord();
-    return !!state && JSON.stringify(state) !== lastRecordKey;
+    if (!state) return null;
+    return JSON.stringify(state) !== lastRecordKey;
   }
 
   return { snapshot, dismiss, changedElsewhere };
@@ -201,12 +205,25 @@ function watchModelOffer({
     if (missedOnce) fire();               // the folder came back: a file may have been written while nobody watched
   }
   arm();
-  const storeListener = () => { if (offer.changedElsewhere()) fire(); };
+  // A busy read is not 'unchanged' (Miguel r2 L2): watchFile fires again only on the next write, so the store is looked at
+  // again after the debounce, a few times at most.
+  let rechecks = 0;
+  let recheck = null;
+  const storeListener = () => {
+    if (stopped) return;
+    const changed = offer.changedElsewhere();
+    if (changed === true) { rechecks = 0; fire(); return; }
+    if (changed === false) { rechecks = 0; return; }
+    if (rechecks >= STORE_RECHECKS || recheck) return;
+    rechecks += 1;
+    recheck = setTimer(() => { recheck = null; storeListener(); }, debounceMs);
+  };
   if (typeof storeFile === 'string' && storeFile) watchFile(storeFile, { interval: 1000, persistent: false }, storeListener);
   return () => {
     stopped = true;
     clearTimer(timer);
     clearTimer(retry);
+    clearTimer(recheck);
     if (watcher) { try { watcher.close(); } catch { /* already closed */ } }
     if (typeof storeFile === 'string' && storeFile) unwatchFile(storeFile, storeListener);
   };
