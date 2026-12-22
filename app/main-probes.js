@@ -186,6 +186,23 @@ function homeProbeApi({ homeWindow, showHome, metrics = () => [] }) {
       const kb = (m) => (m ? { pid: m.pid, workingSetKB: m.memory.workingSetSize, privateKB: m.memory.privateBytes } : null);
       return { ok: true, home: kb(all.find((m) => m.pid === pid)), gpu: kb(all.find((m) => m.type === 'GPU')) };
     },
+    // #213 V1: the tab row and the Machine tab, used as a person would: `tab` clicks that tab, `toggle` clicks the pause switch; the
+    // answer is what the page shows after (the switch, the count line or null when hidden, the note)
+    async machine({ tab = null, toggle = false } = {}) {
+      const r = await page(`(() => {
+        const tab = ${JSON.stringify(typeof tab === 'string' ? tab : null)};
+        if (tab) { const t = document.querySelector('#tabs [data-tab=' + JSON.stringify(tab) + ']'); if (!t) return null; t.click(); }
+        const sw = document.getElementById('pause-videos');
+        if (${toggle === true} && sw) sw.click();
+        const line = document.getElementById('video-count');
+        const filter = document.getElementById('filter');
+        return { ok: true, tab: document.body.getAttribute('data-tab'), machineShown: !document.getElementById('machine-panel').hidden,
+          projectsShown: !document.getElementById('projects-panel').hidden, filterShown: getComputedStyle(filter).display !== 'none',
+          switch: sw ? { checked: sw.checked, disabled: sw.disabled, label: (document.querySelector('label[for="pause-videos"]') || {}).textContent || '' } : null,
+          count: line && !line.hidden ? line.textContent : null, note: (document.getElementById('machine-note') || {}).textContent || '' };
+      })()`);
+      return r && r.ok === true ? r : { ok: false, error: 'Home is not open' };
+    },
     // 2026-12-19 D1, D2: a picture of Home's page for a live look (capture: retried while empty, checked on disk)
     async shot(file) {
       if (typeof file !== 'string' || !/\.png$/i.test(file)) return { ok: false, error: 'homeShot needs a .png file' };

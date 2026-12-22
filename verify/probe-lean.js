@@ -21,8 +21,9 @@
  *   5  the button always wins: Back to normal during a night stays normal; and a night starting while it is on by hand
  *      leaves it on when the night ends
  *   6  a working agent shows as a still portrait in the corner (no video, no animation) and the roster panel is not drawn
- *   7  Ricardo's rule: while lean a GIF/webm background moves only while the window is focused and no night is on, else its still frame (frame zero);
- *      while lean and plays again after
+ *   2  (#226 L1) lean paints no picture: #bg is the lean colour (the app colour made dark), no veil, focused or not
+ *   7  (#226 L1, replaces the 2026-10-09 focused-and-no-night rule) while lean a GIF is not painted and a webm is UNLOADED (no src),
+ *      focused or not; back to normal, both come back and the video plays
  *   8  the memory / CPU table: normal vs lean, per process type, on one busy tab and on three busy tabs
  *
  * Only PIDs this probe started are stopped (verify/lib/process-hygiene.js + launch-electron.js), never a process by name.
@@ -172,7 +173,6 @@ async function videoMoves(app) {
   const q = await leanPage(app);
   return !!(q && q.bg.video && q.bg.video.currentTime !== p.bg.video.currentTime);
 }
-const videoHeld = async (app) => { const p = await leanPage(app); return !!(p && p.bg.video && p.bg.video.paused === true && p.bg.video.currentTime === 0); };
 const typeInto = (app, text) => view(app, 'gitTermInput', { data: text });
 const screenOf = async (app) => { const r = await view(app, 'gitScreen'); return r && r.ok ? String(r.text) : ''; };
 const shoot = (app, name) => command(app, { cmd: 'screenshot', file: path.join(shots, `${name}.png`) });
@@ -305,15 +305,15 @@ async function main() {
   if (!lean) return;
   check('2: the terminal fills the page', lean.termRect.left <= 1 && lean.termRect.top <= 1 && lean.termRect.width >= lean.page.width - 2 && lean.termRect.height >= lean.page.height - 2,
     JSON.stringify({ rect: lean.termRect, page: lean.page }));
-  // the default generated art is a viewBox-only SVG (no width/height): its still frame must be drawn into a real box (PR #140 Dexter N2)
-  // (Ricardo's rule: it only holds still while the window is NOT focused or a night is on, so the window loses focus for this check)
-  const svgNormal = /\.svg/i.test(n0.bg.cssImage || '');
-  check('2: focused and no night, lean leaves the generated background moving as it is (the CSS image, no still)', !!lean && lean.bg.still === null && /\.svg/i.test(lean.bg.cssImage || ''), JSON.stringify(lean.bg));
+  // #226 L1 (replaces the 2026-10-09 focused-and-no-night rule): lean shows no picture at all, focused or not; #bg paints the lean
+  // colour (the app colour made dark) with no veil over it
+  check('2: lean paints no picture (the generated art is not shown) and #bg is the lean colour, not the app colour, with no veil',
+    !!lean && lean.bg.shownImage === 'none' && lean.bg.colour !== 'rgba(0, 0, 0, 0)' && lean.bg.colour !== n0.bg.colour && lean.bg.veilDisplay === 'none',
+    JSON.stringify({ normal: n0.bg, lean: lean.bg }));
   await blurWin(app);
-  const svgHeld = await waitFor(async () => { const p = await leanPage(app); return p && p.bg.still ? p : null; }, 10000);
-  check('2: unfocused, the generated SVG background is its still frame in lean, a canvas covering the window at its shown size (not a 240x150 enlargement)',
-    svgNormal && !!svgHeld && svgHeld.bg.cssImage === '' && svgHeld.bg.still.width >= svgHeld.page.width - 2 && svgHeld.bg.still.height >= svgHeld.page.height - 2,
-    JSON.stringify({ normalBg: (n0.bg.cssImage || '').slice(-40), leanStill: svgHeld && svgHeld.bg.still, page: lean.page }));
+  await sleep(600);
+  const leanBlur = await leanPage(app);
+  check('2: ...and unfocused it is the same (no rule depends on focus any more)', !!leanBlur && leanBlur.bg.shownImage === 'none' && leanBlur.bg.colour === lean.bg.colour, JSON.stringify(leanBlur && leanBlur.bg));
   await focusWin(app);
   check('2: the terminal swapped its WebGL renderer for the default one', lean.webgl === false, `normal ${n0.webgl} -> lean ${lean.webgl}`);
   check('2: the project\'s colours and terminal theme are untouched', JSON.stringify(lean.look) === JSON.stringify(n0.look) && JSON.stringify(lean.termTheme) === JSON.stringify(n0.termTheme),
@@ -405,51 +405,37 @@ async function main() {
   await shoot(app, '5-lean-portraits');
   hook(devPid, 'SubagentStop', { session_id: 'probe', agent_id: 'toolu_lean1', agent_type: 'electron-pro' });
 
-  // 7: backgrounds, and Ricardo's rule (2026-10-09): while lean an animated background moves ONLY while the window is focused AND no
-  // night is on; otherwise it is its still frame. Outside lean nothing changes. ----------------------------------------------------
+  // 7: backgrounds, #226 L1 (replaces Ricardo's 2026-10-09 focused-and-no-night rule): while lean there is no picture and no video,
+  // focused or not; the video is UNLOADED (no src: nothing decodes), and leaving lean brings both back. Outside lean nothing changes.
   if (!errs.length) {
     await press(app, 'lean-back');
     await waitFor(async () => { const p = await leanPage(app); return p && !p.leanOn ? p : null; }, 10000);
     await focusWin(app);
     await view(app, 'bgStyle', { action: 'set-background', path: files.gif });
     const gifN = await waitFor(async () => { const p = await leanPage(app); return p && p.bg.hasBg && /\.gif/.test(p.bg.cssImage) ? p : null; }, 15000);
-    check('7: a GIF background is the CSS background while normal', !!gifN && gifN.bg.still === null, gifN ? gifN.bg.cssImage.slice(0, 80) : 'not set');
+    check('7: a GIF background is the CSS background while normal, and painted', !!gifN && /\.gif/.test(gifN.bg.shownImage), gifN ? gifN.bg.cssImage.slice(0, 80) : 'not set');
     await press(app, 'lean-btn');
     const gifF = await waitFor(async () => { const p = await leanPage(app); return p && p.leanOn ? p : null; }, 10000);
     await sleep(600);
-    const gifF2 = await leanPage(app);
-    check('7: lean + focused + no night: the GIF keeps moving (still the CSS background, no still frame)', !!gifF && !!gifF2 && gifF2.bg.still === null && /\.gif/.test(gifF2.bg.cssImage), gifF2 ? JSON.stringify(gifF2.bg).slice(0, 160) : 'none');
-    await blurWin(app);
-    const gifL = await waitFor(async () => { const p = await leanPage(app); return p && p.leanOn && p.bg.still ? p : null; }, 15000);
-    check('7: ...focus lost, it is its first frame (a canvas) and the animated CSS background is gone', !!gifL && gifL.bg.cssImage === '' && gifL.bg.still.width === 160, gifL ? JSON.stringify(gifL.bg) : 'no still');
-    await shoot(app, '6-lean-gif-still');
-    await focusWin(app);
-    const gifBack = await waitFor(async () => { const p = await leanPage(app); return p && p.leanOn && p.bg.still === null && /\.gif/.test(p.bg.cssImage) ? p : null; }, 15000);
-    check('7: ...focus back, the GIF moves again', !!gifBack);
+    check('7: lean (focused): the GIF is not painted (none), #bg is the lean colour', !!gifF && (await leanPage(app)).bg.shownImage === 'none', gifF ? JSON.stringify(gifF.bg).slice(0, 200) : 'none');
+    await shoot(app, '6-lean-gif-colour');
     await press(app, 'lean-back');
-    await waitFor(async () => { const p = await leanPage(app); return p && !p.leanOn ? p : null; }, 10000);
+    const gifBack = await waitFor(async () => { const p = await leanPage(app); return p && !p.leanOn && /\.gif/.test(p.bg.shownImage) ? p : null; }, 15000);
+    check('7: ...back to normal, the GIF is painted again', !!gifBack);
 
     await view(app, 'bgStyle', { action: 'set-background', path: files.webm });
     const vidN = await waitFor(() => videoMoves(app), 20000);
     check('7: a webm background plays while normal', !!vidN);
     await press(app, 'lean-btn');
     await waitFor(async () => { const p = await leanPage(app); return p && p.leanOn ? p : null; }, 10000);
-    check('7: lean + focused + no night: the webm PLAYS', !!(await waitFor(() => videoMoves(app), 15000)));
-    await shoot(app, '7-lean-video-focused');
+    const unloaded = await waitFor(async () => { const p = await leanPage(app); return p && p.bg.video && p.bg.video.src === null ? p : null; }, 10000);
+    check('7: lean (focused): the webm is UNLOADED (no src, nothing decoded) and not shown', !!unloaded && unloaded.bg.video.readyState === 0 && unloaded.bg.video.shown === false,
+      JSON.stringify(unloaded ? unloaded.bg.video : (await leanPage(app)).bg.video));
+    await shoot(app, '7-lean-video-colour');
     await blurWin(app);
     await sleep(800);
-    check('7: focus lost: it is held on frame zero within a second', await videoHeld(app), JSON.stringify((await leanPage(app)).bg.video));
-    await shoot(app, '7-lean-video-unfocused');
+    check('7: ...unfocused, still unloaded', ((await leanPage(app)).bg.video || {}).src === null);
     await focusWin(app);
-    check('7: focus back (no night): it plays again', !!(await waitFor(() => videoMoves(app), 15000)));
-    schedule(devPid, NIGHT_PROMPT + ' video night', 1800);
-    await waitFor(async () => { const p = await leanPage(app); return p && p.leanOn && (await videoHeld(app)) ? p : null; }, 15000);
-    await sleep(800);
-    check('7: a /bedtime night is on: it is held even while focused', await videoHeld(app), JSON.stringify((await leanPage(app)).bg.video));
-    stopLoop(devPid);
-    await sleep(1500);
-    const afterNight = await leanPage(app);
-    check('7: the night ends while focused: it plays again (lean stays: the button turned it on)', !!afterNight && afterNight.leanOn === true && !!(await waitFor(() => videoMoves(app), 15000)));
     await press(app, 'lean-back');
     await waitFor(async () => { const p = await leanPage(app); return p && !p.leanOn ? p : null; }, 10000);
     await blurWin(app);
