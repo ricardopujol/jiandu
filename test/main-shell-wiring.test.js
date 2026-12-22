@@ -641,8 +641,10 @@ test('focus colour frame C3/C12: a tab reports its app and text colours; main ke
   assert.ok(c, 'tab:frame must be registered');
   const handler = callText(MAIN, c.at);
   assert.match(handler, /if \(!isTabView\(e\.sender\)\) return;/);
-  assert.match(handler, /stripFrameBg\.report\(e\.sender, bg\)/);
-  assert.match(handler, /stripFrameText\.report\(e\.sender, text\)/);
+  // Miguel G1: a null clears the tab's colour (the strip's own shows), anything else goes through report's #rrggbb check.
+  assert.match(handler, /const take = \(store, v\) => \(v === null \? store\.forget\(e\.sender\) : store\.report\(e\.sender, v\)\);/);
+  assert.match(handler, /const keptBg = take\(owner\.stripFrameBg, bg\);/);
+  assert.match(handler, /const keptText = take\(owner\.stripFrameText, text\);/);
   assert.match(handler, /if \(keptBg \|\| keptText\) owner\.pushStripAccent\(\);/);
   const push = bodyAt(MAIN, MAIN.indexOf('function pushStripAccent('));
   assert.match(push, /stripFrameBg\.show\(sel\.webContents\)/, 'the SELECTED tab\'s own colours, never the last ones sent');
