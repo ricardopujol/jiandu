@@ -48,6 +48,9 @@ const quitMark = createQuitLog(QUIT_LOG_FILE);
 if (QUIT_LOG_FILE) wireQuitLog(app, quitMark);
 const { registerClipboardHandlers } = require('./clipboard-bridge');
 const { registerFavouriteHandlers } = require('./favourites-bridge');
+const {
+  catalogDir, createModelOffer, registerModelOfferHandlers, watchModelOffer, OFFER_KEY: MODEL_OFFER_KEY,
+} = require('./model-offer-bridge');
 const { registerAvatarHandlers, watchImagesEnabled, AVATAR_KEY } = require('./avatar-bridge');
 const { registerLayoutHandlers, watchLayout, LAYOUT_KEY, TREE_NAMES, PRESET_NAMES } = require('./layout-bridge');
 const { registerFontHandlers, FONT_NAMES, uiFontScript, readFontSettings } = require('./fonts-bridge');
@@ -986,6 +989,13 @@ function registerIpc() {
   // Claude choice, persisted GLOBALLY next to look-global -- see
   // favourites-bridge.js's header for why main owns this store directly.
   registerFavouriteHandlers({ ipcMain, store: uiStore, isSender: isTabView });
+
+  // The model menu's real names and the new-model offer (DESIGN_MODEL_OFFER.md): the CLI's own catalogue file, read
+  // at launch, on every menu open (the page asks) and on a change; Not now kept install-wide next to the favourites.
+  const modelCatalogDir = catalogDir({ env: process.env });
+  const modelOffer = createModelOffer({ store: uiStore, dir: modelCatalogDir, env: process.env, log: (l) => console.log(l) });
+  registerModelOfferHandlers({ ipcMain, offer: modelOffer, isSender: isTabView, send: pushToAll });
+  watchModelOffer({ dir: modelCatalogDir, storeFile: path.join(UI_STATE_DIR, `${MODEL_OFFER_KEY}.json`), offer: modelOffer, send: pushToAll });
 
   // Agent pictures (BACKLOG C #13, #18): the file picker for a portrait and the
   // install-wide "show agent images" toggle, persisted GLOBALLY next to

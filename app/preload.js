@@ -194,6 +194,18 @@ contextBridge.exposeInMainWorld('harness', {
     set: (kind, id, on) => ipcRenderer.invoke('favourites:set', kind, id, on),
   },
 
+  // The model menu's real names and the new-model offer (app/model-offer-bridge.js): `get` re-reads the CLI's catalogue,
+  // `dismiss` is Not now for one model id (every tab and window), `onUpdate` follows a catalogue change or another
+  // window's Not now (replace-don't-accumulate, like onImagesEnabled).
+  modelOffer: {
+    get: () => ipcRenderer.invoke('modelOffer:get'),
+    dismiss: (id) => ipcRenderer.invoke('modelOffer:dismiss', id),
+    onUpdate: (fn) => (ipcRenderer.removeAllListeners('model-offer'), ipcRenderer.on('model-offer',
+      (_e, snap) => {
+        try { fn(snap); } catch (err) { console.error('[preload] model-offer listener threw', err); }
+      }), () => ipcRenderer.removeAllListeners('model-offer')),
+  },
+
   // Agent pictures (BACKLOG C #13, #18) -- see app/avatar-bridge.js. `pick`
   // opens the OS file dialog and answers a path (or null); the page then hands
   // that path to the host, which copies it into the app's data folder.
