@@ -1625,13 +1625,13 @@ if (helperExists) {
     // the probe that reads it only wants who touched which path.)
     if (process.env.CLAUDE_CUSTOM_HOOK_DEBUG && isOccupancyOnly(ev)) console.log('[hook:full] ' + JSON.stringify(withoutFileText(ev.payload)));
     occupancy.handle(ev);
+    changesNotifier.handle(ev);
     // BACKLOG #200: a run's file moved (or left with it): redraw that agent's card. Its state is the machine's as it is now; a state
     // change from this same event follows as its own `mood` frame, which carries the file too.
     for (const agent of agentFiles.note(ev)) {
       const row = mood.roster().find(r => r.agent === agent);
       if (row) broadcastControl({ type: 'mood', ...describe(row.agent, row.state, row.detail) });
     }
-    changesNotifier.handle(ev);
     mapFeed.note(ev);        // the Map panel's event rates (BACKLOG #120): counted for every event, before any early return below
     // The terminal bar (#49 + #52) sees every event too: the main session's own Read keeps a night awake.
     if (promptKeeper.handle(ev)) broadcastControl({ type: 'prompt', prompt: promptKeeper.snapshot() });

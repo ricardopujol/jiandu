@@ -878,3 +878,9 @@ test('loaded as plain scripts in one scope, setting-reader.js and dock-probe.js 
   assert.strictEqual(typeof ctx.dockProbe.install, 'function');
   assert.strictEqual(ctx.__dockProbe, undefined, 'loading the driver installs nothing: renderer.js calls install() on a ?probe=1 page');
 });
+
+test('app/agent-glance-display.js (#104, #101, #200) is an IIFE that publishes one global', () => {
+  const src = read('app/agent-glance-display.js');
+  assert.match(src, /^\(function \(root\) \{$/m);
+  assert.match(src, /root\.agentGlance = API;/);
+});

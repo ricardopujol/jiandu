@@ -165,9 +165,3 @@ test('openCardHtml: a long task line is cut with an ellipsis, never mid-surrogat
   const now = html.match(/Now: ([^<]*)</)[1];
   assert.ok(now.length <= G.TASK_MAX && now.endsWith('…'), now.length);
 });
-
-test('the module is an IIFE that publishes one global', () => {
-  const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'app', 'agent-glance-display.js'), 'utf8');
-  assert.match(src, /^\(function \(root\) \{$/m);
-  assert.match(src, /root\.agentGlance = API;/);
-});
