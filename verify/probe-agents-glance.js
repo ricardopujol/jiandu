@@ -87,8 +87,10 @@ app.whenReady().then(async () => {
   try {
     check('the renderer and the host are up', await until('typeof renderRoster === "function" && ws && ws.readyState === 1', 90000));
     check('nobody works yet: the faces box is hidden', await until('(() => { const g = document.getElementById("agents-glance"); return !!g && g.hidden; })()', 5000));
+    const spawnKey = {};
     for (const name of ['probe-dexter', 'probe-miguel', 'probe-builder', 'probe-stressed']) {
-      send('PreToolUse', { tool_name: 'Agent', tool_use_id: 'toolu_' + (++n), tool_input: { subagent_type: name, description: 'Review the ' + name.slice(6) + ' diff' } });
+      spawnKey[name] = 'toolu_' + (++n);
+      send('PreToolUse', { tool_name: 'Agent', tool_use_id: spawnKey[name], tool_input: { subagent_type: name, description: 'Review the ' + name.slice(6) + ' diff' } });
     }
     send('PreToolUse', { tool_name: 'Read', tool_use_id: 'tu' + (++n), tool_input: { file_path: path.join(CWD, 'app', 'old.js') }, ...by('probe-dexter') });
     send('PreToolUse', { tool_name: 'Edit', tool_use_id: 'tu' + (++n), tool_input: { file_path: path.join(CWD, 'app', 'model-catalog.js') }, ...by('probe-dexter') });
@@ -115,6 +117,16 @@ app.whenReady().then(async () => {
     // The picture now, before the roster panel is placed (the probe's fallback lifts it over the terminal's right side).
     await shot('agents-glance-strip.png', { x: Math.max(0, Math.floor(box.termRight) - 420), y: Math.max(0, Math.floor(box.termTop)), width: 420, height: 90 });
     await shot('agents-glance-window.png');
+
+    // PR #294 Miguel 5 (lead default): the chat view hides the faces, and its "Show tool lines" switch under them takes a click.
+    const chat = JSON.parse(await js('JSON.stringify((() => { document.body.classList.add("chat-on"); const v = document.getElementById("chat-view"); const was = v.hidden; v.hidden = false;' +
+      ' const b = document.getElementById("chat-show-tools").getBoundingClientRect(); const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);' +
+      ' const out = { faces: getComputedStyle(document.getElementById("agents-glance")).display, hit: !!hit && hit.closest("#chat-show-tools") !== null, w: b.width };' +
+      ' v.hidden = was; document.body.classList.remove("chat-on"); return out; })())'));
+    check('Miguel 5: with the chat view on, no faces over it and "Show tool lines" is clickable', chat.faces === 'none' && chat.hit && chat.w > 0, chat);
+    // Miguel 9: the faces box itself takes no click; a face does.
+    const pe = JSON.parse(await js('JSON.stringify({ box: getComputedStyle(document.getElementById("agents-glance")).pointerEvents, face: getComputedStyle(document.querySelector("#agents-glance .glance-face")).pointerEvents })'));
+    check('Miguel 9: the faces box lets clicks through, a face does not', pe.box === 'none' && pe.face === 'auto', pe);
 
     // G3: the file line.
     const files = JSON.parse(await js('JSON.stringify(["probe-dexter", "probe-miguel", "probe-builder"].map((a) => { const f = document.querySelector(\\'#agents .agent[data-agent="\\' + a + \\'"] .agent-file\\'); return f ? [f.textContent, f.title] : null; }))'));
@@ -148,11 +160,17 @@ app.whenReady().then(async () => {
     const panelRect = JSON.parse(await js('JSON.stringify((() => { const b = document.querySelector("[data-panel=agents]").getBoundingClientRect(); return { x: Math.max(0, Math.floor(b.left)), y: Math.max(0, Math.floor(b.top)), width: Math.ceil(b.width), height: Math.min(Math.ceil(b.height), window.innerHeight - Math.max(0, Math.floor(b.top))) }; })())'));
     await shot('agents-glance-open-stressed.png', panelRect);
 
-    const focus = await js('(() => { const a = document.activeElement; return a ? a.tagName + "#" + a.id + "." + String(a.className || "") + (a.closest && a.closest("#term") ? " (in #term)" : "") : null; })()');
+    const where = '(() => { const a = document.activeElement; return a ? a.tagName + "#" + a.id + "." + String(a.className || "") + (a.closest && a.closest("#term") ? " (in #term)" : "") : null; })()';
+    const before = await js('(() => { const a = focusBeforeCard; return a ? a.tagName + "#" + a.id + "." + String(a.className || "") + (a.closest && a.closest("#term") ? " (in #term)" : "") : null; })()');
+    const focus = await js(where);
+    await js('(() => { window.__escSeen = null; document.addEventListener("keydown", (e) => { if (e.key === "Escape") window.__escSeen = e.defaultPrevented; }, { once: true }); return true; })()');
     win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
     win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
     const closed = await until('!document.querySelector("#agents .agent[data-open]")', 3000);
     check('G2: Esc closes the open card (focus after the click: ' + focus + ')', !!closed, focus);
+    check('Miguel 7: the Esc that closed it is spent (defaultPrevented)', await js('window.__escSeen === true'), await js('String(window.__escSeen)'));
+    const after = await js(where);
+    check('Miguel 7: the keyboard goes back where it was before the card press', before === null || after === before, { before, after });
 
     await clickOn(card('probe-miguel') + ' .state');
     check('G2: a click opens miguel', !!await until('document.querySelector(' + JSON.stringify(card('probe-miguel')) + ').dataset.open === "true"', 3000));
@@ -164,10 +182,15 @@ app.whenReady().then(async () => {
     await clickOn(card('probe-miguel') + ' [data-card-log]');
     check('G2: Open log opens that agent\\'s log', !!await until('agentLog && agentLog.open && agentLog.agent === "probe-miguel"', 3000));
 
-    // G1: nobody working -> gone. Each run stops; its flash and sleep follow; the stop also takes its file.
-    for (const name of ['probe-dexter', 'probe-miguel', 'probe-builder']) send('SubagentStop', by(name));
+    // PR #294 Dexter 1: dexter's run ends through its Agent call's completed result, with NO SubagentStop: its file goes with it.
+    send('PostToolUse', { tool_name: 'Agent', tool_use_id: spawnKey['probe-dexter'], tool_input: { subagent_type: 'probe-dexter' },
+      tool_response: { status: 'completed', agentId: by('probe-dexter').agent_id } });
+    check('Dexter 1: a run ended by its completed result (no SubagentStop) shows no file',
+      !!await until('!document.querySelector(' + JSON.stringify(card('probe-dexter') + ' .agent-file') + ')', 5000));
+    // G1: nobody working -> gone. Each other run stops; its flash and sleep follow; the stop also takes its file.
+    for (const name of ['probe-miguel', 'probe-builder']) send('SubagentStop', by(name));
     check('G1: the faces box hides when nobody works', !!await until('document.getElementById("agents-glance").hidden', 10000));
-    check('G3: a stopped run\\'s card shows no stale file', await js('!document.querySelector(' + JSON.stringify(card('probe-dexter') + ' .agent-file') + ')'));
+    check('G3: a stopped run\\'s card shows no stale file', await js('!document.querySelector(' + JSON.stringify(card('probe-miguel') + ' .agent-file') + ')'));
   } catch (err) {
     check('probe ran to completion', false, String(err && err.stack || err));
   }

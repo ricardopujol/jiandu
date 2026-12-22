@@ -2300,7 +2300,8 @@ if (previewBridge) {
     window.addEventListener('pointerdown', (e) => {
       if (devOpen && !dvPopEl.contains(e.target) && !tbDevEl.contains(e.target)) closeDevMenu();
     }, true);
-    window.addEventListener('keydown', (e) => { if (devOpen && e.key === 'Escape') { closeDevMenu(); tbDevEl.focus(); } }, true);
+    // The Esc that closes the menu is spent: an open agent card (or any other Esc owner) does not close with it (PR #294 Dexter 5).
+    window.addEventListener('keydown', (e) => { if (devOpen && e.key === 'Escape') { e.preventDefault(); closeDevMenu(); tbDevEl.focus(); } }, true);
   }
 }
 // PREVIEW-END
@@ -4636,25 +4637,37 @@ agentsEl.addEventListener('click', (e) => {
   // card click: the face is the portrait drop/upload target. Which agent the
   // click is for is decided in the display module, where it is tested.
   // #101: a live card opens IN PLACE (a second click closes it); an Inactive card or the explainer opens its log as before.
+  // A mouseup that ends a text selection in the roster (copying the cause or the "Now:" line) is no card click (PR #294 Miguel 8).
+  const sel = typeof window.getSelection === 'function' ? window.getSelection() : null;
+  const selecting = !!(sel && String(sel) !== '' && sel.anchorNode && agentsEl.contains(sel.anchorNode));
   const agent = window.agentLogDisplay.cardClickAgent(e.target);
-  const does = agent ? window.agentGlance.clickAction({ agent, ...window.agentGlance.clickedCard(e.target) }, openCardKey) : null;
+  const does = agent ? window.agentGlance.clickAction({ agent, ...window.agentGlance.clickedCard(e.target), selecting }, openCardKey) : null;
   if (does && does.log) openAgentLog(does.log);
   else if (does) setOpenCard(does.open);
 });
 
-// BACKLOG #101: which card is open in place (app/agent-glance-display.js cardKey), or null. One at a time; a roster repaint keeps it.
+// BACKLOG #101: which card is open in place (app/agent-glance-display.js cardKey), or null. One at a time; a repaint keeps it only
+// while that card is still drawn (renderRoster, keepOpen).
 let openCardKey = null;
+// Where the keyboard was before the press on a card (read at mousedown, before the press moves it), so Esc can give it back.
+let focusBeforeCard = null;
+agentsEl.addEventListener('mousedown', () => { focusBeforeCard = document.activeElement; }, true);
 function setOpenCard(key) {
   openCardKey = key;
   renderRoster();
 }
-// Esc closes it, but never an Esc typed in the terminal (the CLI's interrupt) or a text field, or one a control already took.
+// Esc closes it, but never an Esc typed in the terminal (the CLI's interrupt) or a text field, or one a control already took. The
+// Esc that closes it is spent (no other popover closes with it), and the keyboard goes back where it was (PR #294 Miguel 7).
 document.addEventListener('keydown', (e) => {
   const t = e.target;
   const inTerminal = !!(t && t.closest && t.closest('#term'));
   const editable = !!(t && (t.isContentEditable || (t.closest && t.closest('input, textarea, select'))));
   if (!window.agentGlance.escCloses(openCardKey, { key: e.key, inTerminal, editable, handled: e.defaultPrevented })) return;
+  e.preventDefault();
   setOpenCard(null);
+  const back = focusBeforeCard;
+  focusBeforeCard = null;
+  if (back && back !== document.body && back.isConnected && typeof back.focus === 'function') back.focus();
 });
 
 // BACKLOG #104: the working agents' faces over the terminal, top right, in normal mode too (lean has its own in the tab strip, and
@@ -4666,10 +4679,11 @@ glanceEl.setAttribute('aria-label', 'Agents working now');
 document.getElementById('termwrap').appendChild(glanceEl);
 let glanceKey = '';
 function paintGlance() {
+  if (leanOn) return;                 // hidden while lean, so no work; leaving lean repaints the roster, and this with it
   const glance = window.agentGlance.glanceFaces([...roster.values()], { wordsOf: window.agentStateDisplay.stateWords });
   const key = JSON.stringify([glance, agentImagesEnabled]);
-  if (key === glanceKey) return;      // unchanged: the still portraits are not re-decoded
-  glanceKey = key;
+  if (key === glanceKey) return;      // nothing changed: no DOM work at all
+  glanceKey = key;                    // something changed: paintGlance keeps every face whose picture did not (one decode per face)
   window.agentGlance.paintGlance(document, glanceEl, glance, { images: agentImagesEnabled, lean: leanDisplay, portraitMedia });
 }
 
@@ -4689,6 +4703,9 @@ function renderRoster() {
   paintGlance();      // BACKLOG #104: the faces over the terminal (hidden by CSS while lean)
   // Lean mode keeps only a strip of the working agents' still portraits; the panel is not drawn (nor its videos churned).
   if (leanOn) { paintLeanFaces(); return; }
+  // BACKLOG #101: the open card stays open only if the Active cards below draw it again (keepOpen); any other paint closes it.
+  const wasOpen = openCardKey;
+  openCardKey = null;
   const showBtnEl = document.getElementById('roster-show-hidden');
   showBtnEl.hidden = true;   // Active tab only; the Active branch below un-hides it when n > 0
   const { inactive: inactiveAll } = splitActiveInactive(wholeRosterEntries().map(a => a.agent), [...roster.keys()]);
@@ -4777,7 +4794,9 @@ function renderRoster() {
   // BACKLOG #142 b: two or more instances of one agent are one card each (app/agent-state-display.js instanceRows), after the hide
   // and search filters, which stay per agent name: every card of a name carries the same data-agent, so a medal, a hide or a pause
   // on one card is the name's (the open question's default).
-  paintAgents(shown.flatMap((r) => window.agentStateDisplay.instanceRows(r)).map((r) => (r.explainer ? explainerCardHtml(false) : activeCardHtml(r, counts))).join('') +
+  const cards = shown.flatMap((r) => window.agentStateDisplay.instanceRows(r));
+  openCardKey = window.agentGlance.keepOpen(wasOpen, cards.filter((r) => !r.explainer).map((r) => window.agentGlance.cardKey(r.agent, r.instance)));
+  paintAgents(cards.map((r) => (r.explainer ? explainerCardHtml(false) : activeCardHtml(r, counts))).join('') +
     visitorsTail);
 }
 
@@ -4812,7 +4831,7 @@ function activeCardHtml(r, counts) {
     careerHtml(r.agent) +
     beltHtml(r.agent) +
     `</div>` +
-    (open ? window.agentGlance.openCardHtml(r, { wordsOf: window.agentStateDisplay.stateWords, esc: escapeHtml }) : '') +
+    (open ? window.agentGlance.openCardHtml(r, { esc: escapeHtml }) : '') +
   `</div>`;
 }
 

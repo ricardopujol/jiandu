@@ -9,12 +9,12 @@
  *        glanceFaces(rows, { wordsOf, limit }) -> { faces: [{ agent, portrait, title }], more }
  *        faceTitle(agent, words, file)        -> "name · state · file" (the file only when there is one)
  *        paintGlance(doc, box, glance, { images, lean, portraitMedia })   DOM API only, never innerHTML: a name is somebody's string
- *   G2 (BACKLOG #101) a click on a roster card opens it IN PLACE: a larger portrait, the state and its cause in words (the same
+ *   G2 (BACKLOG #101) a click on a roster card opens it IN PLACE: a larger portrait, the cause of its state in words (the same
  *      sentence as #162's hover: host/stress-cause.js on the `mood` frame, shown only while stressed, agentStateDisplay.causeTitle's
- *      rule), what it does now (the line its run was spawned with), a link to its log. A second click or Esc closes; the other cards
- *      stay. One card is open at a time.
- *        cardKey(agent, instance), clickedCard(target), clickAction(card, open), escCloses(open, key), logClickAgent(target)
- *        openCardHtml(row, { wordsOf, esc })
+ *      rule; the state itself is already on the card), what it does now (the line ITS run was spawned with), a link to its log. A
+ *      second click or Esc closes; the other cards stay. One card is open at a time; a card that stops being drawn is closed.
+ *        cardKey(agent, instance), clickedCard(target), clickAction(card, open), keepOpen(open, keys), escCloses(open, key),
+ *        logClickAgent(target), openCardHtml(row, { esc })
  *   G3 (BACKLOG #200, pick pending, built as C) the card shows the file NAME; its path (repo-relative inside the repo, else full:
  *      host/agent-file.js) is the hover, on the card and on the face. A = the path on the card cut from the left, B = hover only:
  *      each is a change to cardFileHtml alone.
@@ -73,16 +73,26 @@ function glanceFaces(rows, { wordsOf, limit = GLANCE_LIMIT } = {}) {
   };
 }
 
+// A face whose agent, picture and images switch are unchanged KEEPS its node (only its hover text is set): a still is decoded once
+// per face, not once per strip change (PR #294 Dexter 7). A face that changed picture is built again.
 function paintGlance(doc, box, glance, { images, lean, portraitMedia } = {}) {
   if (!box) return;
   const g = glance && typeof glance === 'object' ? glance : {};
   const faces = Array.isArray(g.faces) ? g.faces : [];
   const more = Number.isInteger(g.more) && g.more > 0 ? g.more : 0;
+  const kept = new Map();
+  for (const el of Array.from(box.children)) if (el.classList.contains('glance-face')) kept.set(el.dataset.faceKey, el);
   const nodes = faces.map((f) => {
-    const span = doc.createElement('span');
-    span.className = 'glance-face';
+    const key = JSON.stringify([String(f.agent), f.portrait || null, images === true]);
+    let span = kept.get(key);
+    if (span) kept.delete(key);
+    else {
+      span = doc.createElement('span');
+      span.className = 'glance-face';
+      span.dataset.faceKey = key;
+      span.appendChild(lean.stillNode(doc, { agent: f.agent, images, portrait: f.portrait }, portraitMedia));
+    }
     span.title = String(f.title);
-    span.appendChild(lean.stillNode(doc, { agent: f.agent, images, portrait: f.portrait }, portraitMedia));
     return span;
   });
   if (more > 0) {
@@ -117,11 +127,19 @@ function clickedCard(target) {
 }
 
 // What a card click does. An Inactive card and the Ask explainer have nothing live to open: their click opens the log as before.
+// A click that ends a text selection is a selection, not a click: nothing (PR #294 Miguel 8: copying the cause or "Now:" line).
 function clickAction(card, open) {
-  if (!card || typeof card.agent !== 'string' || card.agent === '') return null;
+  if (!card || typeof card.agent !== 'string' || card.agent === '' || card.selecting === true) return null;
   if (card.inactive === true || card.explainer === true) return { log: card.agent };
   const key = cardKey(card.agent, card.instance);
   return { open: key === open ? null : key };
+}
+
+// The open card after a repaint: still open only while a card with its key is drawn. A card that went away (a sibling run started,
+// so the one card became instance cards, or the reverse) is closed for good, never opened again by itself (PR #294 Dexter 4).
+function keepOpen(open, keys) {
+  if (typeof open !== 'string') return null;
+  return Array.isArray(keys) && keys.includes(open) ? open : null;
 }
 
 // Esc closes the open card, but never one typed in the terminal (the CLI's own interrupt) or in a text field, or one already taken.
@@ -143,21 +161,20 @@ function cut(s, max) {
   return chars.length <= max ? s : chars.slice(0, max - 1).join('') + '…';
 }
 
-function openCardHtml(row, { wordsOf, esc }) {
+// The state is already on the card, under the name: the open block does not say it again (PR #294 Miguel 12, lead default).
+function openCardHtml(row, { esc }) {
   const r = row && typeof row === 'object' ? row : {};
-  const words = text(typeof wordsOf === 'function' ? wordsOf(r.state, r.detail) : '') || text(r.state);
   const cause = r.state === 'stressed' ? text(r.cause) : null;
   const task = text(r.task);
   return '<div class="agent-open">' +
-    (words ? `<div class="agent-open-state">${esc(words)}</div>` : '') +
     (cause ? `<div class="agent-open-cause">${esc(cause)}</div>` : '') +
     (task ? `<div class="agent-open-now">Now: ${esc(cut(task, TASK_MAX))}</div>` : '') +
     '<button type="button" class="agent-open-log" data-card-log>Open log</button>' +
     '</div>';
 }
 
-const API = { fileLine, cardFileHtml, faceTitle, glanceFaces, paintGlance, cardKey, clickedCard, clickAction, escCloses, logClickAgent,
-  openCardHtml, GLANCE_LIMIT, TASK_MAX };
+const API = { fileLine, cardFileHtml, faceTitle, glanceFaces, paintGlance, cardKey, clickedCard, clickAction, keepOpen, escCloses,
+  logClickAgent, openCardHtml, GLANCE_LIMIT, TASK_MAX };
 
 if (typeof module !== 'undefined' && module.exports) module.exports = API;
 else root.agentGlance = API;

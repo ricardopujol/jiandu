@@ -33,7 +33,9 @@ test('the card click handler acts ONLY on what cardClickAgent and the glance mod
   const ask = body.indexOf('cardClickAgent(e.target)');
   assert.ok(ask !== -1, 'the handler must ask cardClickAgent about the click target');
   assert.match(body, /const logOf = window\.agentGlance\.logClickAgent\(e\.target\);\s*if \(logOf\) \{ openAgentLog\(logOf\); return; \}/);
-  assert.match(body, /const does = agent \? window\.agentGlance\.clickAction\(\{ agent, \.\.\.window\.agentGlance\.clickedCard\(e\.target\) \}, openCardKey\) : null;/,
+  assert.match(body, /const selecting = !!\(sel && String\(sel\) !== '' && sel\.anchorNode && agentsEl\.contains\(sel\.anchorNode\)\);/,
+    'PR #294 Miguel 8: a selection in the roster is measured');
+  assert.match(body, /const does = agent \? window\.agentGlance\.clickAction\(\{ agent, \.\.\.window\.agentGlance\.clickedCard\(e\.target\), selecting \}, openCardKey\) : null;/,
     'a card click does what clickAction says, and nothing when cardClickAgent named no agent');
   assert.match(body, /if \(does && does\.log\) openAgentLog\(does\.log\);\s*else if \(does\) setOpenCard\(does\.open\);/);
   assert.strictEqual((body.match(/openAgentLog\(/g) || []).length, 2, 'the log opens from these two answers only');
@@ -41,24 +43,43 @@ test('the card click handler acts ONLY on what cardClickAgent and the glance mod
 });
 
 test('BACKLOG #101: Esc closes the open card through escCloses, never from the terminal', () => {
-  assert.match(src, /if \(!window\.agentGlance\.escCloses\(openCardKey, \{ key: e\.key, inTerminal, editable, handled: e\.defaultPrevented \}\)\) return;\s*setOpenCard\(null\);/);
+  assert.match(src, /if \(!window\.agentGlance\.escCloses\(openCardKey, \{ key: e\.key, inTerminal, editable, handled: e\.defaultPrevented \}\)\) return;\s*e\.preventDefault\(\);\s*setOpenCard\(null\);/,
+    'PR #294 Miguel 7: the Esc that closes the card is spent');
+  assert.match(src, /agentsEl\.addEventListener\('mousedown', \(\) => \{ focusBeforeCard = document\.activeElement; \}, true\);/);
+  assert.match(src, /if \(back && back !== document\.body && back\.isConnected && typeof back\.focus === 'function'\) back\.focus\(\);/,
+    'and the keyboard goes back where it was');
   assert.match(src, /const inTerminal = !!\(t && t\.closest && t\.closest\('#term'\)\);/);
 });
 
 test('BACKLOG #101 / #200: the live card draws its file line and, when open, the open block', () => {
   assert.match(src, /window\.agentGlance\.cardFileHtml\(r\.file, escapeHtml\)/);
-  assert.match(src, /\(open \? window\.agentGlance\.openCardHtml\(r, \{ wordsOf: window\.agentStateDisplay\.stateWords, esc: escapeHtml \}\) : ''\)/);
+  assert.match(src, /\(open \? window\.agentGlance\.openCardHtml\(r, \{ esc: escapeHtml \}\) : ''\)/);
   assert.match(src, /\(open \? ' data-open="true"' : ''\)/);
 });
 
-test('BACKLOG #104: every roster paint paints the faces over the terminal, lean or not', () => {
+test('PR #294 Dexter 5: the Esc that closes the dev menu is spent, so an open card does not close with it', () => {
+  assert.match(src, /window\.addEventListener\('keydown', \(e\) => \{ if \(devOpen && e\.key === 'Escape'\) \{ e\.preventDefault\(\); closeDevMenu\(\);/);
+});
+
+test('PR #294 Dexter 4: the open card stays open only while a drawn card has its key', () => {
+  assert.match(src, /const wasOpen = openCardKey;\s*openCardKey = null;/);
+  assert.match(src, /openCardKey = window\.agentGlance\.keepOpen\(wasOpen, cards\.filter\(\(r\) => !r\.explainer\)\.map\(\(r\) => window\.agentGlance\.cardKey\(r\.agent, r\.instance\)\)\);\s*paintAgents\(cards\.map/);
+});
+
+test('BACKLOG #104: every roster paint paints the faces over the terminal, but not while lean hides them (PR #294 Dexter 7)', () => {
   assert.match(src, /function renderRoster\(\) \{\s*mapRefresh\(\);[^\n]*\n\s*paintGlance\(\);/);
+  assert.match(src, /function paintGlance\(\) \{\s*if \(leanOn\) return;/);
   assert.ok(html.includes('<script src="./agent-glance-display.js"></script>'));
   assert.ok(html.indexOf('<script src="./lean-display.js"></script>') < html.indexOf('<script src="./agent-glance-display.js"></script>'));
   assert.ok(html.includes('<link rel="stylesheet" href="agents-glance.css" />'));
   const css = fs.readFileSync(path.join(APP, 'agents-glance.css'), 'utf8');
   assert.match(css, /body\.lean #agents-glance/, 'lean has its own strip: this one hides');
   assert.match(css, /#agents-glance\[hidden\]/, 'nobody working: gone');
+  assert.match(css, /body\.chat-on #agents-glance \{ display: none; \}/, 'PR #294 Miguel 5 (lead default): not over the chat view');
+  assert.match(css, /#agents-glance \{[^}]*pointer-events: none;/, 'Miguel 9: the box takes no click');
+  assert.match(css, /#agents-glance \.glance-face \{[^}]*pointer-events: auto;/, 'only a face does');
+  assert.match(css, /\.agent \.agent-open-cause \{ color: var\(--bad\); \}/, 'Miguel 6: the stressed colour each look sets');
+  assert.ok(!/capitalize/.test(css), 'Miguel 12: "Waiting for you" stays as written');
 });
 
 test('the close control and the incoming frames are wired', () => {

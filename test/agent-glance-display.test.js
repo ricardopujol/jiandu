@@ -142,26 +142,76 @@ test('clickedCard / logClickAgent: read the card the click is on, through the mo
   assert.strictEqual(G.logClickAgent(null), null);
 });
 
-test('openCardHtml (G2): state and its cause in words, what it does now, a link to its log; nothing absent is drawn', () => {
-  const stressed = G.openCardHtml(row('dexter', 'stressed', { cause: 'A Bash call failed', task: 'Review PR 300' }), { wordsOf, esc });
+test('openCardHtml (G2): the cause in words, what it does now, a link to its log; nothing absent is drawn', () => {
+  const stressed = G.openCardHtml(row('dexter', 'stressed', { cause: 'A Bash call failed', task: 'Review PR 300' }), { esc });
   assert.match(stressed, /class="agent-open"/);
-  assert.match(stressed, /class="agent-open-state">stressed</);
   assert.match(stressed, /class="agent-open-cause">A Bash call failed</);
   assert.match(stressed, /class="agent-open-now">Now: Review PR 300</);
   assert.match(stressed, /<button type="button" class="agent-open-log" data-card-log>Open log<\/button>/);
-  const bare = G.openCardHtml(row('miguel', 'working', { detail: 'reading' }), { wordsOf, esc });
-  assert.match(bare, /class="agent-open-state">reading</);
+  const bare = G.openCardHtml(row('miguel', 'working', { detail: 'reading' }), { esc });
   assert.ok(!bare.includes('agent-open-cause') && !bare.includes('agent-open-now'), bare);
   assert.ok(!NOTHING.test(bare), bare);
-  const sleeping = G.openCardHtml(row('zed', 'sleeping', { cause: 'stale cause' }), { wordsOf, esc });
+  const sleeping = G.openCardHtml(row('zed', 'sleeping', { cause: 'stale cause' }), { esc });
   assert.ok(!sleeping.includes('stale cause'), 'a cause shows only on a stressed card (the same rule as the hover)');
-  const evil = G.openCardHtml(row('x', 'stressed', { cause: '<img src=x onerror=1>', task: '<script>1</script>' }), { wordsOf, esc });
+  const evil = G.openCardHtml(row('x', 'stressed', { cause: '<img src=x onerror=1>', task: '<script>1</script>' }), { esc });
   assert.ok(!evil.includes('<img') && !evil.includes('<script'), evil);
 });
 
-test('openCardHtml: a long task line is cut with an ellipsis, never mid-surrogate', () => {
-  const long = 'x'.repeat(200);
-  const html = G.openCardHtml(row('a', 'working', { task: long }), { wordsOf, esc });
-  const now = html.match(/Now: ([^<]*)</)[1];
-  assert.ok(now.length <= G.TASK_MAX && now.endsWith('…'), now.length);
+test('openCardHtml (PR #294 Miguel 12, lead default): the state is on the card already, the open block does not repeat it', () => {
+  const html = G.openCardHtml(row('dexter', 'working', { detail: 'waiting', task: 'x' }), { esc });
+  assert.ok(!html.includes('agent-open-state') && !/waiting/i.test(html), html);
+});
+
+test('openCardHtml (PR #294 Miguel 10): a long task line is cut on a code point, never inside a surrogate pair', () => {
+  for (const unit of ['x', '😀', 'a😀']) {
+    const html = G.openCardHtml(row('a', 'working', { task: unit.repeat(150) }), { esc });
+    const now = html.match(/Now: ([^<]*)</)[1];
+    const chars = Array.from(now);
+    assert.ok(chars.length <= G.TASK_MAX && now.endsWith('…'), unit);
+    assert.ok(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(now), 'no lone surrogate: ' + unit);
+  }
+});
+
+test('cardFileHtml (PR #294 Miguel 10): a quote in the path cannot leave the title attribute', () => {
+  const html = G.cardFileHtml('app/a" onmouseover="alert(1).js', esc);
+  const doc = new JSDOM(html).window.document;
+  const el = doc.querySelector('.agent-file');
+  assert.deepStrictEqual(el.getAttributeNames().sort(), ['class', 'title']);
+  assert.strictEqual(el.title, 'app/a" onmouseover="alert(1).js');
+});
+
+test('keepOpen (PR #294 Dexter 4): an open card that is no longer drawn closes, and never opens again by itself', () => {
+  const one = K('dexter');
+  assert.strictEqual(G.keepOpen(one, [one, K('miguel')]), one);
+  // a sibling run starts: the one card becomes two instance cards
+  let open = G.keepOpen(one, [K('dexter', 't1'), K('dexter', 't2')]);
+  assert.strictEqual(open, null);
+  // the sibling ends: one card again, with the old key; it stays closed
+  open = G.keepOpen(open, [one]);
+  assert.strictEqual(open, null);
+  assert.strictEqual(G.keepOpen(K('dexter', 't1'), [one]), null, 'the reverse: an instance card that became the one card closes');
+  assert.strictEqual(G.keepOpen(undefined, [one]), null);
+  assert.strictEqual(G.keepOpen(one, null), null);
+});
+
+test('clickAction (PR #294 Miguel 8): a mouseup that ends a text selection does not open or close a card', () => {
+  assert.strictEqual(G.clickAction({ agent: 'dexter', selecting: true }, K('dexter')), null);
+  assert.strictEqual(G.clickAction({ agent: 'dexter', selecting: true }, null), null);
+});
+
+test('paintGlance (PR #294 Dexter 7): a face whose hover alone changed keeps its node; only a changed face is built again', () => {
+  const doc = new JSDOM('<div id="agents-glance"></div>').window.document;
+  const box = doc.getElementById('agents-glance');
+  const opts = { images: false, lean, portraitMedia };
+  G.paintGlance(doc, box, G.glanceFaces([row('a', 'working'), row('b', 'working'), row('c', 'working')], { wordsOf }), opts);
+  const before = [...box.querySelectorAll('.glance-face')];
+  G.paintGlance(doc, box, G.glanceFaces([row('a', 'working', { detail: 'reading', file: 'x.js' }), row('b', 'working'),
+    row('c', 'working', { portrait: { tier: 'text', initials: 'CC' } })], { wordsOf }), opts);
+  const after = [...box.querySelectorAll('.glance-face')];
+  assert.strictEqual(after[0], before[0], 'a: same node');
+  assert.strictEqual(after[0].title, 'a · reading · x.js', 'with its new hover');
+  assert.strictEqual(after[1], before[1], 'b: same node');
+  assert.notStrictEqual(after[2], before[2], 'c changed picture: a new node');
+  G.paintGlance(doc, box, G.glanceFaces([row('b', 'working')], { wordsOf }), opts);
+  assert.deepStrictEqual([...box.querySelectorAll('.glance-face')], [before[1]], 'a face that left is gone; the rest kept');
 });
