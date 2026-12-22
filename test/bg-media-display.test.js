@@ -273,3 +273,36 @@ test('PROPERTY: whenever a visible video is held for a reason the person chose (
     assert.strictEqual(pausedNote(s) !== null, !shouldPlay(s), JSON.stringify(s));
   }));
 });
+
+// --- #226 L1 / V5 (Dexter 2, Miguel G3): the lean colour goes through Plain colour's readability guard ---------------------------
+
+const lin = (c) => { const v = c / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+const lum = (hex) => { const n = parseInt(hex.slice(1), 16); return 0.2126 * lin(n >> 16) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255); };
+const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+const themeOf = (bg, fg) => ({ chrome: { bg }, terminal: { background: bg, foreground: fg } });
+
+test('V5: the lean colour is the terminal colour mixed 32% into near-black (dark) or near-white (light)', () => {
+  const { leanColourOf } = require('../app/bg-media-display');
+  assert.strictEqual(leanColourOf(themeOf('#2a1a40', '#e6e6e6'), false), '#120e1c');
+  assert.strictEqual(leanColourOf(themeOf('#d0d4dc', '#202020'), true), '#e8eaee');
+  assert.strictEqual(leanColourOf(null, false), null, 'no theme: no colour (the CSS fallback paints)');
+  assert.strictEqual(leanColourOf({ chrome: { bg: 'red' } }, true), null);
+});
+
+test('V5 pin (Dexter 2): a light look #ffffff with #767676 text keeps 4.5:1 and is never darker than its app colour', () => {
+  const { leanColourOf } = require('../app/bg-media-display');
+  const c = leanColourOf(themeOf('#ffffff', '#767676'), true);
+  assert.ok(ratio('#767676', c) >= 4.5, `${c}: ${ratio('#767676', c).toFixed(2)}:1`);
+  assert.ok(lum(c) >= lum('#ffffff'));
+});
+
+test('V5 PROPERTY: a light lean colour is never darker than the terminal colour, and text that read on it still reads', () => {
+  const { leanColourOf } = require('../app/bg-media-display');
+  const hex = fc.integer({ min: 0, max: 0xffffff }).map((n) => '#' + n.toString(16).padStart(6, '0'));
+  fc.assert(fc.property(hex, hex, fc.boolean(), (bg, fg, light) => {
+    const c = leanColourOf(themeOf(bg, fg), light);
+    assert.match(c, /^#[0-9a-f]{6}$/);
+    if (light) assert.ok(lum(c) >= lum(bg) - 1e-9, `${bg} -> ${c}`);
+    if (ratio(fg, bg) >= 4.5) assert.ok(ratio(fg, c) >= 4.5, `${fg} on ${bg} -> ${c}: ${ratio(fg, c).toFixed(2)}`);
+  }), { numRuns: 500 });
+});

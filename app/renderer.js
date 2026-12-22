@@ -5836,6 +5836,15 @@ function paintPlainColour(theme) {
   const hex = plainColourOn ? bgMedia.plainColourOf(theme) : null;
   if (hex) root.setProperty('--plain-colour', hex);
   else root.removeProperty('--plain-colour');
+  paintLeanColour(theme);
+}
+// #226 L1 (V5): the colour lean paints on #bg, through Plain colour's readability guard (app/bg-media-display.js leanColourOf). Set
+// whether or not lean is on, so turning lean on needs no repaint; renderer.html's own mix is the fallback for no theme.
+function paintLeanColour(theme) {
+  const root = document.documentElement.style;
+  const hex = bgMedia.leanColourOf(theme, document.documentElement.getAttribute('data-look-mode') === 'light');
+  if (hex) root.setProperty('--lean-colour', hex);
+  else root.removeProperty('--lean-colour');
 }
 function applyPlainColour() {
   removeBackgroundVideo();
@@ -6930,6 +6939,7 @@ function applyStyleMessage(msg) {
   const kind = (msg.style ? msg.style.kind : msg.kind) === 'video' ? 'video' : 'image';
   // Backlog #25: a light look puts a white veil over the art (renderer.html), whichever picture it is.
   document.documentElement.setAttribute('data-look-mode', look.mode === 'light' ? 'light' : 'dark');
+  if (lastTheme) paintLeanColour(lastTheme);     // the lean colour follows the mode (V5); a new theme in this message repaints it again
   // #92: Plain colour shows the app colour and no media; the picture's file stays, so leaving it paints the picture again.
   if (look.backgroundMode === 'colour') {
     applyPlainColour();

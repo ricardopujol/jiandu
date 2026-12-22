@@ -153,13 +153,43 @@ function pausedNote(state) {
  * which host/look.js keeps readable against the CLI's own text -- not the raw app colour, which can equal that text. Falls back to the
  * chrome's own background, then to null (the CSS then uses --bg).
  */
+const hexOf = (v) => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : null);
 function plainColourOf(theme) {
-  const hex = (v) => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : null);
   const t = theme && typeof theme === 'object' ? theme : {};
-  return hex(t.terminal && t.terminal.background) || hex(t.chrome && t.chrome.bg);
+  return hexOf(t.terminal && t.terminal.background) || hexOf(t.chrome && t.chrome.bg);
 }
 
-const API = { plainColourOf, shouldPlay, playbackAction, applyPlayback, mediaFor, fileUrl, unplayableNote, pausedNote };
+// WCAG relative luminance and contrast, for the lean colour's guard
+const rgbOf = (hex) => { const n = parseInt(hex.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; };
+const channel = (c) => { const v = c / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+const luminance = (hex) => { const [r, g, b] = rgbOf(hex); return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b); };
+const contrast = (a, b) => { const x = luminance(a); const y = luminance(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+const mixHex = (a, b, share) => '#' + rgbOf(a).map((c, i) => Math.round(c * share + rgbOf(b)[i] * (1 - share)))
+  .map((c) => c.toString(16).padStart(2, '0')).join('');
+
+const LEAN_SHARE = 0.32;           // Ricardo's option B (#226 L1): 32% of the project's colour
+const LEAN_DARK = '#07080b';
+const LEAN_LIGHT = '#f4f4f6';
+const READABLE = 4.5;
+
+/**
+ * The lean colour (#226 L1, V5): Plain colour's colour (plainColourOf: the terminal's, kept readable against the CLI's text) mixed 32%
+ * into near-black, or near-white for a light look. Then the same guard Plain colour has (Dexter 2, Miguel G3): a light look's lean colour
+ * is never darker than that colour, and text that read on that colour is never pushed below 4.5:1 by the mix; either way the colour
+ * itself is used. Null with no colour to start from (the CSS fallback paints).
+ */
+function leanColourOf(theme, light) {
+  const base = plainColourOf(theme);
+  if (!base) return null;
+  let c = mixHex(base, light === true ? LEAN_LIGHT : LEAN_DARK, LEAN_SHARE);
+  if (light === true && luminance(c) < luminance(base)) c = base;
+  const t = theme && typeof theme === 'object' ? theme : {};
+  const text = hexOf(t.terminal && t.terminal.foreground);
+  if (text && contrast(text, c) < READABLE && contrast(text, base) > contrast(text, c)) c = base;
+  return c;
+}
+
+const API = { plainColourOf, leanColourOf, shouldPlay, playbackAction, applyPlayback, mediaFor, fileUrl, unplayableNote, pausedNote };
 
 if (typeof module !== 'undefined' && module.exports) module.exports = API;
 else root.bgMedia = API;

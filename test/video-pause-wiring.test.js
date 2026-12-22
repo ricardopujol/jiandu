@@ -48,10 +48,15 @@ test('an unloaded video (no src) never counts as a broken one', () => {
 });
 
 test('#226 L1: lean paints the lean colour on #bg in ONE rule, and no picture, video or veil shows', () => {
-  assert.match(HTML, /--lean-colour: color-mix\(in srgb, var\(--bg\) 32%, #07080b\);/);
-  // a light look mixes toward near-white instead (dark text must read on it: the light veil's rule); one rule per look mode
-  assert.match(HTML, /html\[data-look-mode="light"\] body\.lean \{ --lean-colour: color-mix\(in srgb, var\(--bg\) 32%, #f4f4f6\); \}/);
-  assert.strictEqual((HTML.match(/--lean-colour:/g) || []).length, 2, 'one place per look mode to swap A / B / C');
-  assert.match(HTML, /body\.lean #bg \{ background-image: none !important; background-color: var\(--lean-colour\); \}/);
-  assert.match(HTML, /body\.lean #bg::after, body\.lean #bg > \.bg-video \{ display: none; \}/);
+  assert.match(HTML, /body\.lean #bg \{ background-image: none !important; background-color: var\(--lean-colour, color-mix\(in srgb, var\(--bg\) 32%, #07080b\)\); \}/);
+  assert.match(HTML, /body\.lean #bg::after, body\.lean #bg > \.bg-video[^{]*\{ display: none; \}/);
+});
+
+test('V5 (Dexter 2, Miguel G3): the lean colour comes from the guarded leanColourOf, not a CSS mix per look mode', () => {
+  // the CSS mix toward #f4f4f6 took #767676 on #ffffff to 4.26:1; the guard lives in JS, so no CSS rule sets --lean-colour
+  assert.doesNotMatch(HTML, /--lean-colour:/, 'renderer.js sets it; the CSS only reads it');
+  assert.match(RENDERER, /bgMedia\.leanColourOf\(theme, document\.documentElement\.getAttribute\('data-look-mode'\) === 'light'\)/);
+  assert.match(RENDERER, /root\.setProperty\('--lean-colour', hex\)/);
+  assert.match(RENDERER, /function paintPlainColour\(theme\) \{[\s\S]*?paintLeanColour\(theme\);\s*\}/, 'every theme paints it');
+  assert.match(RENDERER, /setAttribute\('data-look-mode'[^\n]*\n\s*if \(lastTheme\) paintLeanColour\(lastTheme\);/, 'a mode change paints it');
 });
