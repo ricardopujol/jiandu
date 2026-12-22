@@ -67,7 +67,7 @@ test('M2: the Background section has a paused note, kept current by every playba
   assert.match(RENDERER, /<div class="style-paused" id="style-bg-paused"\$\{pn \? '' : ' hidden'\}>/);
   const sync = RENDERER.slice(RENDERER.indexOf('function syncBackgroundPlayback()'));
   assert.match(sync.slice(0, sync.indexOf('\n}')), /showPausedNote\(\);/, 'every play-rule input updates the note');
-  assert.match(RENDERER, /function removeBackgroundVideo\(\) \{[\s\S]*?showPausedNote\(\);\s*\}/, 'no video, no note');
+  assert.match(RENDERER, /function removeBackgroundVideo\(\) \{[\s\S]*?showPausedNote\(\);\s*reportMoving\(\);\s*\}/, 'no video, no note (and Home is told: V6)');
   assert.match(RENDERER, /bgVideoEl \? bgMedia\.pausedNote\(backgroundPlaybackState\(\)\) : null/);
 });
 
