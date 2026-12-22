@@ -33,12 +33,13 @@
  *                   spike-remove, spike-keep { key, lane: the spike's path } (W-PR2): to deps.cleanup.spike -> a Promise of { ok, error? }
  *                   new-lane      { key, branch } (H-PR3): checkBranch first (no git call for a bad name), then the strip's + in
  *                                 the project's window -> a Promise of { ok: true, branch } | { ok: false, error }
+ *                   videos-paused { on: boolean } (#213 V1, the Machine tab): no key; deps.machine.setVideosPaused(on), then a push
  *                 -> { ok: true } | { ok: false, error }. A pin or remove the record refused (it answers null) is
  *                 { ok: false, error: 'the record was not written' } (PR #263 Miguel Y3).
  *     model()     the last payload (built now if none was).
  *     closed()    the Home window closed: its filter goes, so a new Home shows every card under an empty box (PR #263 Dexter 1).
  *
- *   pagePayload(model, filter, now) -> { cards, summary, filter, empty, now }: the shown cards with only the wired actions
+ *   pagePayload(model, filter, now, ..., machine) -> { cards, summary, filter, empty, now, machine? }: the shown cards with only the wired actions
  *   (WIRED_ACTIONS), `empty` the empty-state line or null. A card carries `look` (its project's colours and still picture:
  *   app/home-look.js, 2026-12-19 D1 and D2) when deps.lookOf(card) gives one; none, or a lookOf that throws, is no field.
  *   windowFacts(projectWindows, needsYouKeys) -> the model's windows: each LIVE project window's tabs, needs and lanes. A registered
@@ -52,7 +53,9 @@
  * force: a read that starts after the ask, never one in flight: PR #267 Dexter 1; an answer that is not `told` changes nothing),
  * projectOf, exists, keyOf, labelOf, push(payload), effects { open(cwd), goTo(root),
  * closeWindow(root), showInExplorer(root), chooseFolder(), askStop(key), stopSessions(key, token), newLane(root, branch)
- * (app/home-actions.js) }, now(), log; optional defer(fn), later(ms, fn) (an unref'd setTimeout), onSourcesChanged().
+ * (app/home-actions.js) }, now(), log; optional defer(fn), later(ms, fn) (an unref'd setTimeout), onSourcesChanged(),
+ * machine { videosPaused(), setVideosPaused(on) -> { ok } } (#213: the payload's `machine` is { videosPaused, videoWindows: n | null },
+ * videoWindowCount; without it there is no `machine` field and the ask is refused).
  */
 
 const path = require('path');
@@ -90,7 +93,25 @@ function lookFor(lookOf, c) {
   return isObj(look) ? { look } : {};
 }
 
-function pagePayload(model, filter, now, stopping = new Set(), cleanupOf = () => null, lookOf = () => null) {
+/**
+ * #213 V1: how many project windows have a video background now: the OPEN cards (one window per project) whose look's picture is a
+ * video. Null, so the page shows no line, while any open card's look is not known (not read yet, or a read that threw): never a 0
+ * that is not known. Every look known and none a video is a real 0.
+ */
+function videoWindowCount(cards, lookOf) {
+  if (!Array.isArray(cards)) return null;
+  let n = 0;
+  for (const c of cards) {
+    if (!isObj(c) || c.state !== 'open') continue;
+    let look = null;
+    try { look = lookOf(c); } catch { return null; }
+    if (!isObj(look)) return null;
+    if (isObj(look.picture) && look.picture.kind === 'video') n += 1;
+  }
+  return n;
+}
+
+function pagePayload(model, filter, now, stopping = new Set(), cleanupOf = () => null, lookOf = () => null, machine = null) {
   const all = model && Array.isArray(model.cards) ? model.cards : [];
   const shown = filterCards(all, filter);
   const summary = { ...(model && model.summary), shown: shown.length };
@@ -109,7 +130,7 @@ function pagePayload(model, filter, now, stopping = new Set(), cleanupOf = () =>
     // 2026-12-19 D1, D2: the project's look (app/home-look.js), only when there is one; a read that throws is none
     ...lookFor(lookOf, c),
   }));
-  return { cards, summary, filter: text, empty, now };
+  return { cards, summary, filter: text, empty, now, ...(isObj(machine) ? { machine } : {}) };
 }
 
 /** What a project window tells Home: its tabs, how many need you, and its lanes (the tabs of its worktrees, not side or shell tabs). */
@@ -260,8 +281,17 @@ function createHomeController(deps) {
   const cleanupOf = (key) => (deps.cleanup && typeof deps.cleanup.linesFor === 'function' ? deps.cleanup.linesFor(key) : null);
   const lookOf = (card) => (typeof deps.lookOf === 'function' ? deps.lookOf(card) : null);
 
+  // #213 V1: the Machine tab's facts, over ALL the built cards (a filter hides cards, not windows); none without the machine deps
+  function machineOf() {
+    const m = deps.machine;
+    if (!isObj(m) || typeof m.videosPaused !== 'function') return null;
+    let paused = false;
+    try { paused = m.videosPaused() === true; } catch { paused = false; }
+    return { videosPaused: paused, videoWindows: videoWindowCount(built && built.cards, lookOf) };
+  }
+
   function publish() {
-    payload = pagePayload(built, filter, now(), stopping, cleanupOf, lookOf);
+    payload = pagePayload(built, filter, now(), stopping, cleanupOf, lookOf, machineOf());
     try { push(payload); } catch (err) { log(`[main] home: the push failed: ${err && err.message}`); }
     return payload;
   }
@@ -365,6 +395,7 @@ function createHomeController(deps) {
       return { ok: true };
     }
     if (action === 'choose-folder') return run(() => { effects.chooseFolder(); });
+    if (action === 'videos-paused') return setVideosPaused(msg);
     if (typeof msg.key !== 'string') return { ok: false, error: 'no card key' };
     if (!built) build();
     const card = built.cards.find((c) => c.key === msg.key);
@@ -392,6 +423,19 @@ function createHomeController(deps) {
       case 'new-lane': return newLane(card, msg);
       default: return { ok: false, error: `that card does not offer ${action}` };
     }
+  }
+
+  // #213 V1: the Machine tab's switch. Main's state (app/video-pause.js) tells every project window; the page is pushed the new state.
+  function setVideosPaused(msg) {
+    const m = deps.machine;
+    if (!isObj(m) || typeof m.setVideosPaused !== 'function') return { ok: false, error: 'the video pause is not wired' };
+    if (typeof msg.on !== 'boolean') return { ok: false, error: 'the pause is on or off' };
+    let r;
+    try { r = m.setVideosPaused(msg.on); } catch (err) { return { ok: false, error: errText(err) }; }
+    if (!isObj(r) || r.ok !== true) return { ok: false, error: 'the pause was not set' };
+    if (!built) build();
+    publish();
+    return { ok: true };
   }
 
   // W-PR2: an idle spike's Remove / Keep, handed to the cleanup (app/worktree-cleanup.js spike validates the offer by its exact path
@@ -470,7 +514,7 @@ function createHomeController(deps) {
   function model() {
     if (payload) return payload;
     build();
-    return pagePayload(built, filter, now(), stopping, cleanupOf, lookOf);
+    return pagePayload(built, filter, now(), stopping, cleanupOf, lookOf, machineOf());
   }
 
   // Home closed: its filter goes (PR #263 Dexter 1), and the hold stops: no read, no push, no hold until main shows Home again
@@ -489,4 +533,4 @@ function createHomeController(deps) {
   return { sync, syncSoon, track, refresh, act, model, closed, recentsNow };
 }
 
-module.exports = { createHomeController, pagePayload, windowFacts, sessionFacts, EMPTY_TEXT, WIRED_ACTIONS, RECENTS_MAX_AGE_MS, RECENTS_FOR_IDLE_MS, LEAVE_HOLD_MS, LEAVE_HOLD_MAX_MS, KEPT_FACTS_MAX_MS, MAX_FILTER, NOT_WRITTEN };
+module.exports = { createHomeController, pagePayload, videoWindowCount, windowFacts, sessionFacts, EMPTY_TEXT, WIRED_ACTIONS, RECENTS_MAX_AGE_MS, RECENTS_FOR_IDLE_MS, LEAVE_HOLD_MS, LEAVE_HOLD_MAX_MS, KEPT_FACTS_MAX_MS, MAX_FILTER, NOT_WRITTEN };
