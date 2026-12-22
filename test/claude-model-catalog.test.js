@@ -271,9 +271,9 @@ test('menuRows: tier rows with name, context and New; only the model the tab run
   const seen = { aliases: { opus: { target: 'claude-opus-5-6', since: 100 } } };
   // A tab on Opus 5.5: the "Opus 5.5" row under Older models is ticked, NOT the "Opus 5.6" tier row (lead decision, PR #291).
   const m = cat.menuRows(v, { running: 'claude-opus-5-5[1m]', seen, now: 100 + DAY });
-  assert.deepStrictEqual(m.tiers[0], { alias: 'opus', label: 'Opus 5.6', context: '1M', isNew: true, current: false, targetId: 'claude-opus-5-6' });
+  assert.deepStrictEqual(m.tiers[0], { alias: 'opus', value: 'opus[1m]', label: 'Opus 5.6', context: '1M', isNew: true, current: false, targetId: 'claude-opus-5-6' });
   assert.ok(m.tiers.every(t => !t.current));
-  assert.deepStrictEqual(m.older[0], { id: 'claude-opus-5-5', label: 'Opus 5.5', context: '1M', current: true });
+  assert.deepStrictEqual(m.older[0], { id: 'claude-opus-5-5', value: 'claude-opus-5-5[1m]', label: 'Opus 5.5', context: '1M', current: true });
   assert.strictEqual(m.older[2].context, '200k');
   assert.strictEqual(cat.menuRows(null, {}), null);
 });
@@ -284,6 +284,95 @@ test('menuRows: a tab on the alias target ticks that tier row (with or without [
     assert.deepStrictEqual(m.tiers.map(t => t.current), [true, false, false, false], running);
     assert.ok(m.older.every(o => !o.current), running);
   }
+});
+
+// Lead decision on PR #291 Miguel I2: the rows keep the session's [1m], as the banner does; a row is ticked only when
+// what it would type is the running id itself, suffix included.
+test('menuRows: every row types the session\'s [1m]; a plain session types plain ids', () => {
+  const one = cat.menuRows(view(), { running: 'claude-sonnet-5-6[1m]', seen: null, now: 0 });
+  assert.deepStrictEqual(one.tiers.map(t => t.value), ['opus[1m]', 'fable[1m]', 'sonnet[1m]', 'haiku[1m]']);
+  assert.ok(one.older.every(o => o.value === `${o.id}[1m]`));
+  const plain = cat.menuRows(view(), { running: 'claude-sonnet-5-6', seen: null, now: 0 });
+  assert.deepStrictEqual(plain.tiers.map(t => t.value), ['opus', 'fable', 'sonnet', 'haiku']);
+  assert.ok(plain.older.every(o => o.value === o.id));
+  for (const m of [one, plain]) {
+    const ticked = m.tiers.filter(t => t.current);
+    assert.deepStrictEqual(ticked.map(t => t.alias), ['sonnet']);
+  }
+});
+
+test('property: a ticked row is exactly the running model, its typed value keeping the running suffix', () => {
+  const ids = ['claude-opus-5-6', 'claude-opus-5-5', 'claude-haiku-4-5-20251001', 'claude-fable-5-2', 'nope'];
+  fc.assert(fc.property(fc.constantFrom(...ids), fc.boolean(), (id, oneM) => {
+    const running = oneM ? `${id}[1m]` : id;
+    const m = cat.menuRows(view(), { running, seen: null, now: 0 });
+    const rows = [...m.tiers.map(t => ({ id: t.targetId, value: t.value, current: t.current })), ...m.older];
+    for (const r of rows) {
+      assert.strictEqual(r.value.endsWith('[1m]'), oneM);
+      if (r.current) assert.strictEqual(r.id, id);
+    }
+    assert.ok(rows.filter(r => r.current).length <= 1);
+  }));
+});
+
+// Miguel S4: two aliases on one target are one row, the first in catalogue order; both still confirm through aliasTargets.
+test('parseCatalog: two aliases on one target show one tier row', () => {
+  const c = fakeCatalog();
+  c.catalog.config.provider_alias_targets = { best: { default: 'claude-opus-5-6' }, opus: { default: 'claude-opus-5-6' }, sonnet: { default: 'claude-sonnet-5-6' } };
+  const v = cat.parseCatalog(c);
+  assert.deepStrictEqual(v.tiers.map(t => t.alias), ['best', 'sonnet']);
+  const m = cat.menuRows(v, { running: 'claude-opus-5-6', seen: null, now: 0 });
+  assert.strictEqual(m.tiers.filter(t => t.current).length, 1);
+});
+
+// Miguel S3: the dismissed list keeps the newest DISMISSED_MAX ids.
+test('normalizeOfferState / withDismissed: the dismissed list is capped, newest kept', () => {
+  const many = Array.from({ length: cat.DISMISSED_MAX + 5 }, (_, i) => `claude-x-${i}`);
+  const s = cat.normalizeOfferState({ dismissed: many });
+  assert.strictEqual(s.dismissed.length, cat.DISMISSED_MAX);
+  assert.strictEqual(s.dismissed[s.dismissed.length - 1], `claude-x-${many.length - 1}`);
+  const w = cat.withDismissed(s, 'claude-new');
+  assert.strictEqual(w.dismissed.length, cat.DISMISSED_MAX);
+  assert.strictEqual(w.dismissed[w.dismissed.length - 1], 'claude-new');
+});
+
+test('validId: exported, the one rule for a typeable model id', () => {
+  assert.strictEqual(cat.validId('claude-opus-5-6'), true);
+  assert.strictEqual(cat.validId('bad id'), false);
+  assert.strictEqual(cat.validId(''), false);
+  assert.strictEqual(cat.validId(7), false);
+});
+
+// --- sessionView (PR #291 Dexter 1 / 2, Miguel I1) ---------------------------------------------------------------
+
+test('sessionView: a first-party session (empty guard) sees the whole catalogue', () => {
+  const v = view();
+  assert.strictEqual(cat.sessionView(v, []), v);
+});
+
+test('sessionView: an unknown guard, a provider key or no catalogue is null', () => {
+  const v = view();
+  assert.strictEqual(cat.sessionView(v, null), null);
+  assert.strictEqual(cat.sessionView(v, undefined), null);
+  for (const k of cat.PROVIDER_KEYS) assert.strictEqual(cat.sessionView(v, [k]), null, k);
+  assert.strictEqual(cat.sessionView(null, []), null);
+});
+
+test('sessionView: a pinned tier leaves the tiers and the alias targets and shows as a plain alias; no banner for it', () => {
+  const v = cat.sessionView(view(), ['ANTHROPIC_DEFAULT_OPUS_MODEL']);
+  assert.deepStrictEqual(v.tiers.map(t => t.alias), ['fable', 'sonnet', 'haiku']);
+  assert.ok(!('opus' in v.aliasTargets));
+  assert.deepStrictEqual(v.plain, ['opus']);
+  const m = cat.menuRows(v, { running: 'claude-opus-5-6[1m]', seen: null, now: 0 });
+  assert.deepStrictEqual(m.plain, [{ alias: 'opus', value: 'opus[1m]' }]);
+  assert.strictEqual(cat.offerFor({ view: v, running: 'claude-opus-5-5', dismissed: [], turn: 'idle', closedHere: [] }), null);
+  // The other tiers still work: a Sonnet 5.5 session is still offered Sonnet 5.6.
+  assert.strictEqual(cat.offerFor({ view: v, running: 'claude-sonnet-5-5', dismissed: [], turn: 'idle', closedHere: [] }).alias, 'sonnet');
+});
+
+test('sessionView: every tier pinned is null', () => {
+  const all = ['OPUS', 'FABLE', 'SONNET', 'HAIKU'].map(t => `ANTHROPIC_DEFAULT_${t}_MODEL`);
+  assert.strictEqual(cat.sessionView(view(), all), null);
 });
 
 test('menuRows: an unknown running model ticks nothing', () => {

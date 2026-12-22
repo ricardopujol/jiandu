@@ -23,6 +23,7 @@ const MODEL_ID = /^[A-Za-z0-9._:/-]{1,100}$/;
 const ALIAS = /^[a-z][a-z0-9-]{0,30}$/;
 const NAME_MAX = 60;
 const CONTEXT_1M = '[1m]';
+const DISMISSED_MAX = 200;                                // PR #291 Miguel S3: the newest are kept
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -82,6 +83,8 @@ function parseCatalog(input) {
   }
   if (!tiers.length) return null;
   tiers.sort((a, b) => a.at - b.at);
+  // PR #291 Miguel S4: two aliases on one target show one row (the first in catalogue order), not two that both tick.
+  for (let i = tiers.length - 1; i > 0; i--) if (tiers.findIndex(t => t.targetId === tiers[i].targetId) < i) tiers.splice(i, 1);
   const aliasTargets = {};
   for (const t of tiers) { delete t.at; aliasTargets[t.alias] = t.targetId; }
   const targetIds = new Set(tiers.map(t => t.targetId));
@@ -131,12 +134,13 @@ function normalizeOfferState(raw) {
   if (Array.isArray(src.dismissed)) {
     for (const id of src.dismissed) if (validId(id) && dismissed.indexOf(id) === -1) dismissed.push(id);
   }
-  return { seen: normalizeSeen(src.seen), dismissed };
+  return { seen: normalizeSeen(src.seen), dismissed: dismissed.slice(-DISMISSED_MAX) };
 }
 
 function withDismissed(state, id) {
   const s = normalizeOfferState(state);
   if (validId(id) && s.dismissed.indexOf(id) === -1) s.dismissed.push(id);
+  s.dismissed = s.dismissed.slice(-DISMISSED_MAX);
   return s;
 }
 
@@ -186,24 +190,64 @@ function isView(v) {
   return isObj(v) && Array.isArray(v.models) && Array.isArray(v.tiers) && Array.isArray(v.older);
 }
 
-/** `{ tiers: [{ alias, label, context, isNew, current, targetId }], older: [{ id, label, context, current }] }`, or null. */
+/**
+ * `{ tiers: [{ alias, value, label, context, isNew, current, targetId }], older: [{ id, value, label, context, current }],
+ *    plain: [{ alias, value }] }`, or null.
+ *
+ * Every row's `value` (what a click types) keeps the session's `[1m]`, as the banner does (lead decision on PR #291
+ * Miguel I2): a 1M session that picks a tier stays a 1M session. A row is ticked only when what it would type IS the
+ * running id, suffix included: the tab runs that exact model (the lead's earlier "only the running model" rule).
+ * `plain` are the aliases this session pins elsewhere (sessionView): shown by name only, never ticked or tagged.
+ */
 function menuRows(view, opts) {
   if (!isView(view)) return null;
   const o = isObj(opts) ? opts : {};
   const run = splitRunning(o.running);
-  // Only the model the tab RUNS is ticked (lead decision, PR #291): a tier row when the running id (its [1m] suffix set
-  // aside) is that alias's target, an older row when it is that model. A tab on Opus 5.5 ticks "Opus 5.5", not "Opus 5.6".
+  const suffix = run && run.oneM ? CONTEXT_1M : '';
+  const ticked = (id) => !!run && id === run.base;
   return {
     tiers: view.tiers.filter(isObj).map(t => ({
-      alias: t.alias, label: t.name, context: contextLabel(t.contextTokens),
+      alias: t.alias, value: `${t.alias}${suffix}`, label: t.name, context: contextLabel(t.contextTokens),
       isNew: isNew(o.seen, t.alias, t.targetId, o.now),
-      current: !!run && t.targetId === run.base,
+      current: ticked(t.targetId),
       targetId: t.targetId,
     })),
     older: view.older.filter(isObj).map(m => ({
-      id: m.id, label: m.name, context: contextLabel(m.contextTokens), current: !!run && m.id === run.base,
+      id: m.id, value: `${m.id}${suffix}`, label: m.name, context: contextLabel(m.contextTokens), current: ticked(m.id),
     })),
+    plain: (Array.isArray(view.plain) ? view.plain : []).filter(a => typeof a === 'string' && ALIAS.test(a))
+      .map(a => ({ alias: a, value: `${a}${suffix}` })),
   };
+}
+
+// --- one session's view (PR #291 Dexter 1 / 2, Miguel I1) ---------------------------------------------------
+
+// The key NAMES (never values) that send a session's aliases somewhere else than the first-party `default` target.
+const PROVIDER_KEYS = ['ANTHROPIC_BASE_URL', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY'];
+const PIN_PREFIX = 'ANTHROPIC_DEFAULT_';
+const PIN_SUFFIX = '_MODEL';
+
+/**
+ * The catalogue as THIS session sees it. `guard` is the list of guard key names its host found in the session's own
+ * environment and settings `env` blocks (host/model-guard.js), or anything else when unknown.
+ *   - unknown guard (an older host, no session yet)  -> null: today's aliases, no banner (fail closed)
+ *   - any provider key                               -> null: the aliases resolve to `per_provider` targets
+ *   - ANTHROPIC_DEFAULT_<TIER>_MODEL                  -> that tier is not first-party (lead decision): it leaves the
+ *                                                       tiers and the alias targets, and shows as a plain alias row
+ * A view left with no tier is null.
+ */
+function sessionView(view, guard) {
+  if (!isView(view) || !Array.isArray(guard)) return null;
+  const keys = guard.filter(k => typeof k === 'string');
+  if (keys.some(k => PROVIDER_KEYS.indexOf(k) !== -1)) return null;
+  const pinned = (alias) => keys.indexOf(`${PIN_PREFIX}${alias.toUpperCase()}${PIN_SUFFIX}`) !== -1;
+  if (!view.tiers.some(t => isObj(t) && typeof t.alias === 'string' && pinned(t.alias))) return view;
+  const tiers = view.tiers.filter(t => isObj(t) && typeof t.alias === 'string' && !pinned(t.alias));
+  if (!tiers.length) return null;
+  const aliasTargets = {};
+  for (const t of tiers) aliasTargets[t.alias] = t.targetId;
+  const plain = view.tiers.filter(t => isObj(t) && typeof t.alias === 'string' && pinned(t.alias)).map(t => t.alias);
+  return { ...view, tiers, aliasTargets, plain };
 }
 
 // --- the offer (K4-K6) ------------------------------------------------------------------------------------
@@ -238,7 +282,7 @@ function offerFor(input) {
 
 const api = {
   parseCatalog, isCatalogFileName, chooseCatalog, normalizeOfferState, withDismissed, updateSeen, isNew,
-  contextLabel, menuRows, offerFor, NEW_WINDOW_MS,
+  contextLabel, menuRows, offerFor, sessionView, validId, NEW_WINDOW_MS, DISMISSED_MAX, PROVIDER_KEYS,
 };
 
 if (typeof module !== 'undefined' && module.exports) module.exports = api;
