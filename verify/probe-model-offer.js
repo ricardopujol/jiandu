@@ -8,12 +8,15 @@
  * of its own (no host, no claude, nothing billed) with the REAL model-offer bridge pointed at a FAKE catalogue folder and a
  * throwaway store (never the real ~/.claude, never .harness/state), loads the real page with the real preload, and feeds the
  * top bar a session on `claude-opus-5-5` the way a statusLine document does (liveModel). Checks:
- *   1  main answered: the menu has tier rows with real names ("Opus 5.6" first, ticked) and an Older models group
+ *   1  main answered: the menu has tier rows with real names ("Opus 5.6" first) and an Older models group; only the model
+ *      the tab runs is ticked ("Opus 5.5", under Older models)
  *   2  the banner reads "Opus 5.6 is out. You run Opus 5.5 here." while the session is idle, and hides while it works (K6)
  *   3  Ctrl+Shift+M is main's 'model-menu' (shortcutFor); in focus mode the menu opens at the terminal's top-right; Esc closes it
  *   4  Use in this tab types `/model opus` (the typing is caught at typePlanned) and closes the banner in this tab
  *   5  Not now writes the model id to the store, and after a reload the banner stays closed
  *   6  no CSP violation
+ *   7  per tab (PR #291 Dexter 1): a session whose host reports a provider key shows the four aliases and no banner; a pinned
+ *      tier shows as a plain alias row
  * Screenshots: model-offer-banner.png (the banner), model-offer-menu.png (banner + menu), model-offer-focus.png (focus mode + menu)
  * under the output folder.
  *
@@ -40,6 +43,7 @@ const { createStore } = require('../host/store');
 const { createModelOffer, registerModelOfferHandlers, OFFER_KEY } = require('../app/model-offer-bridge');
 const { registerLayoutHandlers, TREE_NAMES, PRESET_NAMES } = require('../app/layout-bridge');
 const { shortcutFor } = require('../app/tab-shell');
+const { MODEL_CHOICES } = require('../app/top-bar-display');
 const { stubUnhandledIpc } = require('./lib/stub-unhandled-ipc');
 
 const OUT_DIR = process.argv[2] || path.join(ROOT, '.harness', 'model-offer');
@@ -82,6 +86,8 @@ const FIXTURE = `(() => {
   term.write('\\x1b[2J\\x1b[H' + 'Claude Code (probe screen)\\r\\n\\r\\n' + rule + '\\r\\n\\u276f \\r\\n' + rule + '\\r\\n');
   liveModel = 'claude-opus-5-5';
   sessionTurn = 'idle';
+  sessionModelGuard = [];          // what a first-party host's hello says (host/model-guard.js)
+  modelChoicesHtml = null;
   renderTopBar();
   return true;
 })()`;
@@ -214,6 +220,20 @@ app.on('ready', async () => {
     b = await banner();
     const snapDismissed = await js('modelOfferSnap.dismissed');
     check(!b.shown && snapDismissed.indexOf('claude-opus-5-6') !== -1, '5 after a reload, on Opus 5.5 and idle, the banner stays closed', { b, snapDismissed });
+
+    // 7: the session's own routing keys (the hello's modelGuard)
+    await js("modelOfferSnap = { ...modelOfferSnap, dismissed: [] }; sessionModelGuard = ['ANTHROPIC_BASE_URL']; renderTopBar(); true");
+    await js("document.getElementById('tb-model').click(); true");
+    await sleep(400);
+    const provider = await js("({ models: [...document.querySelectorAll('#tb-model-choices button[data-model]')].map(b => b.dataset.model), tiers: document.getElementById('tb-model-choices').classList.contains('has-tiers'), shown: !document.getElementById('model-offer').hidden })");
+    check(!provider.tiers && JSON.stringify(provider.models) === JSON.stringify(MODEL_CHOICES) && !provider.shown,
+      '7 a provider session shows the four aliases and no banner', provider);
+    await js("closeTopBarMenus(); sessionModelGuard = ['ANTHROPIC_DEFAULT_OPUS_MODEL']; renderTopBar(); true");
+    await js("document.getElementById('tb-model').click(); true");
+    await sleep(400);
+    const pinned = await js("({ models: [...document.querySelectorAll('#tb-model-choices > .tb-model-choice > button[data-model]')].map(b => b.dataset.model), shown: !document.getElementById('model-offer').hidden })");
+    check(pinned.models.indexOf('opus') !== -1 && !pinned.shown, '7 a pinned opus is a plain row, and no Opus banner', pinned);
+    await js("closeTopBarMenus(); true");
 
     const csp = await js('window.__csp');
     check(Array.isArray(csp) && csp.length === 0, '6 no CSP violation', csp);

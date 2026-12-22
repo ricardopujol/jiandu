@@ -6240,6 +6240,10 @@ let modelOfferSnap = { view: null, seen: null, dismissed: [] };
 const modelOfferClosedHere = [];
 let modelOlderOpen = false;
 let modelOfferShown = null;
+// The model-routing key names this tab's host found (hello `modelGuard`, host/model-guard.js); null: unknown. Per tab (PR #291
+// Dexter 1): a tab on a provider or a pinned alias sees fewer or none of the catalogue's names (sessionView).
+let sessionModelGuard = null;
+let modelChoicesHtml = null;    // the menu's last HTML, so an unchanged redraw writes nothing (PR #291 Miguel S9)
 // What a chip says about a switch that timed out or was never sent, until the
 // next request or NOTICE_MS.
 const tbNotices = { model: null, effort: null };
@@ -6377,7 +6381,7 @@ const PTY_STEP_MS = 120;
 
 // Answers whether the command went to the typing step (false: refused before a key, the chip says why). `onRefused`
 // hears a refusal that comes later, from the typing itself.
-function requestSwitch(kind, raw, onRefused) {
+function requestSwitch(kind, raw, onRefused, opts) {
   const lines = screenLines();
   if (vimInsertShown(lines)) vimSeen = true;
   const plan = planSwitch({
@@ -6415,14 +6419,20 @@ function requestSwitch(kind, raw, onRefused) {
     setTopBarNotice(kind, switchNotice({ kind, result: 'refused', notice: `didn't send ${plan.command}: ${r.reason}` }));
     if (typeof onRefused === 'function') onRefused();
     renderTopBar();
-  });
+  }, opts);
   return true;
 }
 
 // The catalogue's `{ alias: target id }`, so a tier alias is confirmed by the model it means (app/top-bar-display.js
 // modelMatches); null with no catalogue, which keeps the family rule.
+// The catalogue as THIS tab's session sees it (app/claude-model-catalog.js sessionView): null on a provider, an
+// unknown guard or no catalogue.
+function sessionCatalogView() {
+  return claudeModelCatalog.sessionView(modelOfferSnap.view, sessionModelGuard);
+}
+
 function modelAliasTargets() {
-  const v = modelOfferSnap.view;
+  const v = sessionCatalogView();
   return v && v.aliasTargets && typeof v.aliasTargets === 'object' ? v.aliasTargets : null;
 }
 
@@ -6464,9 +6474,19 @@ function typeAndCheck(enterInsert, command, done) {
  * when it read back exactly the command. The top bar's own Enter; the wand and the Git drawer's Run /merged
  * press theirs through submitTyped (the submit gate decides), via typeCommand.
  */
-function typePlanned(enterInsert, command, done) {
+// `opts.idleOnly` (the new-model banner, PR #291 Dexter 4): the turn is looked at again right before the Enter; if one
+// started while the keys went out, the typed command is cleared, not sent into the running turn.
+function typePlanned(enterInsert, command, done, opts) {
   const input = data => send(JSON.stringify({ type: 'input', data }));
+  const idleOnly = !!(opts && opts.idleOnly);
   typeAndCheck(enterInsert, command, (r) => {
+    if (r.ok && idleOnly && sessionTurn !== 'idle') {
+      input('\x05');
+      setTimeout(() => input('\x15'), PTY_STEP_MS);
+      if (enterInsert) setTimeout(() => input('\x1b'), PTY_STEP_MS * 2);
+      done({ ok: false, reason: 'a turn started before Enter' });
+      return;
+    }
     if (r.ok) input('\r');
     done(r.ok ? r : { ok: false, reason: 'the input line changed before Enter' });
   });
@@ -6851,11 +6871,19 @@ if (wandRoot) {
 function renderClaudeChoices() {
   const el = document.getElementById('tb-model-choices');
   if (!el) return;
-  const rows = claudeModelCatalog.menuRows(modelOfferSnap.view, { running: currentModel(), seen: modelOfferSnap.seen, now: Date.now() });
+  const rows = claudeModelCatalog.menuRows(sessionCatalogView(), { running: currentModel(), seen: modelOfferSnap.seen, now: Date.now() });
   el.classList.toggle('has-tiers', !!rows);
-  if (rows) { el.innerHTML = catalogueChoicesHtml(rows); return; }
+  const html = rows ? catalogueChoicesHtml(rows) : aliasChoicesHtml();
+  // PR #291 Miguel S9: a redraw that changes nothing (every top-bar paint while the menu is open) leaves the DOM alone,
+  // so a row under the pointer is not replaced mid-click.
+  if (html === modelChoicesHtml && el.innerHTML !== '') return;
+  modelChoicesHtml = html;
+  el.innerHTML = html;
+}
+
+function aliasChoicesHtml() {
   const order = pinFavouritesFirst(MODEL_CHOICES, modelFavourites.claude, (id) => id);
-  el.innerHTML = order.map((id) => {
+  return order.map((id) => {
     const starred = isFavourite(modelFavourites, 'claude', id);
     return '<span class="tb-model-choice">' +
       '<button type="button" data-model="' + escapeHtml(id) + '">' + escapeHtml(id) + '</button>' +
@@ -6870,7 +6898,7 @@ function catalogueChoicesHtml(rows) {
   const tierHtml = tiers.map((t) => {
     const starred = isFavourite(modelFavourites, 'claude', t.alias);
     return '<span class="tb-model-choice">' +
-      '<button type="button" data-model="' + escapeHtml(t.alias) + '" title="/model ' + escapeHtml(t.alias) + ' (' + escapeHtml(t.targetId) + ')">' +
+      '<button type="button" data-model="' + escapeHtml(t.value) + '" title="/model ' + escapeHtml(t.value) + ' (' + escapeHtml(t.targetId) + ')">' +
         '<span class="tbm-tick">' + (t.current ? '✓' : '') + '</span>' +
         '<span class="tbm-name">' + escapeHtml(t.label) + '</span>' +
         (t.isNew ? '<span class="tbm-new">New</span>' : '') +
@@ -6879,10 +6907,13 @@ function catalogueChoicesHtml(rows) {
       '<button type="button" class="star' + (starred ? ' starred' : '') + '" data-star-claude="' +
         escapeHtml(t.alias) + '" title="' + (starred ? 'unfavourite' : 'favourite') + ' ' + escapeHtml(t.label) + '">' +
         (starred ? '★' : '☆') + '</button></span>';
-  }).join('');
+  }).join('') + rows.plain.map((p) =>
+    // An alias this session pins elsewhere (ANTHROPIC_DEFAULT_<TIER>_MODEL): by name, as before the catalogue.
+    '<span class="tb-model-choice"><button type="button" data-model="' + escapeHtml(p.value) + '" title="/model ' + escapeHtml(p.value) + '">' +
+      '<span class="tbm-tick"></span><span class="tbm-name">' + escapeHtml(p.alias) + '</span></button></span>').join('');
   if (!rows.older.length) return tierHtml;
   const olderHtml = rows.older.map((m) =>
-    '<button type="button" data-model="' + escapeHtml(m.id) + '" title="/model ' + escapeHtml(m.id) + '">' +
+    '<button type="button" data-model="' + escapeHtml(m.value) + '" title="/model ' + escapeHtml(m.value) + '">' +
       '<span class="tbm-tick">' + (m.current ? '✓' : '') + '</span>' +
       '<span class="tbm-name">' + escapeHtml(m.label) + '</span>' +
       (m.context ? '<span class="tbm-ctx">' + escapeHtml(m.context) + '</span>' : '') +
@@ -6898,7 +6929,9 @@ function catalogueChoicesHtml(rows) {
 // (`modelOfferClosedHere`); Not now closes that model id everywhere, through main's store.
 
 function applyModelOffer(snap) {
-  const s = snap && typeof snap === 'object' ? snap : {};
+  // No answer (main could not trust its record, PR #291 Miguel B1): keep what this page last had.
+  if (!snap || typeof snap !== 'object') return;
+  const s = snap;
   modelOfferSnap = {
     view: s.view && typeof s.view === 'object' ? s.view : null,
     seen: s.seen && typeof s.seen === 'object' ? s.seen : null,
@@ -6917,8 +6950,9 @@ function renderModelOffer() {
   const modelOfferEl = document.getElementById('model-offer');
   const modelOfferTextEl = document.getElementById('model-offer-text');
   if (!modelOfferEl) return;
+  // Only the live statusLine model (PR #291 Dexter 8): the transcript's last reply is not proof of what runs now.
   const offer = hostKind === 'shell' || pendingModel ? null : claudeModelCatalog.offerFor({
-    view: modelOfferSnap.view, running: currentModel(), dismissed: modelOfferSnap.dismissed,
+    view: sessionCatalogView(), running: liveModel, dismissed: modelOfferSnap.dismissed,
     turn: sessionTurn, closedHere: modelOfferClosedHere,
   });
   modelOfferShown = offer;
@@ -6926,29 +6960,37 @@ function renderModelOffer() {
   if (offer && modelOfferTextEl) modelOfferTextEl.textContent = offer.text;
 }
 
+// Use in this tab: typed like the menu's own click (K5), `/model opus` with the session's [1m] kept. A refusal (a dialog
+// open, a draft over several lines, another command still being typed) leaves the banner up, and the chip says why.
+// Closed here BEFORE the request (PR #291 Dexter 3): typeAndCheck can refuse synchronously, calling `reopen` before
+// requestSwitch returns; pushed after, that refusal would close the banner anyway. The turn is looked at again right
+// before the Enter (`idleOnly`, Dexter 4).
+function useModelOffer(offer) {
+  const reopen = () => {
+    const i = modelOfferClosedHere.indexOf(offer.targetId);
+    if (i !== -1) modelOfferClosedHere.splice(i, 1);
+    renderModelOffer();
+  };
+  modelOfferClosedHere.push(offer.targetId);
+  if (requestSwitch('model', offer.value, reopen, { idleOnly: true }) !== true) reopen();
+  renderModelOffer();
+}
+
+// Not now: closed at once here, and for good everywhere through main's store (K5).
+function dismissModelOffer(offer) {
+  modelOfferSnap = { ...modelOfferSnap, dismissed: modelOfferSnap.dismissed.concat([offer.targetId]) };
+  renderModelOffer();
+  if (window.harness && window.harness.modelOffer) {
+    window.harness.modelOffer.dismiss(offer.targetId).then((snap) => { if (snap) applyModelOffer(snap); }).catch(() => {});
+  }
+}
+
 if (document.getElementById('model-offer')) {
   document.getElementById('model-offer').addEventListener('click', (e) => {
     const offer = modelOfferShown;
     if (!offer) return;
-    if (e.target.closest('#model-offer-use')) {
-      // Typed like the menu's own click (K5): `/model opus`, with the session's [1m] kept. A refusal (a dialog open, a
-      // draft over several lines) leaves the banner up, and the chip says why.
-      const reopen = () => {
-        const i = modelOfferClosedHere.indexOf(offer.targetId);
-        if (i !== -1) modelOfferClosedHere.splice(i, 1);
-        renderModelOffer();
-      };
-      if (requestSwitch('model', offer.value, reopen) === true) modelOfferClosedHere.push(offer.targetId);
-      renderModelOffer();
-      term.focus();
-    } else if (e.target.closest('#model-offer-later')) {
-      modelOfferSnap = { ...modelOfferSnap, dismissed: modelOfferSnap.dismissed.concat([offer.targetId]) };
-      renderModelOffer();
-      if (window.harness && window.harness.modelOffer) {
-        window.harness.modelOffer.dismiss(offer.targetId).then((snap) => { if (snap) applyModelOffer(snap); }).catch(() => {});
-      }
-      term.focus();
-    }
+    if (e.target.closest('#model-offer-use')) { useModelOffer(offer); term.focus(); }
+    else if (e.target.closest('#model-offer-later')) { dismissModelOffer(offer); term.focus(); }
   });
 }
 
@@ -8115,6 +8157,9 @@ function handleControl(msg) {
     roster.clear();
     for (const r of msg.roster || []) roster.set(r.agent, r);
     sessionTurn = msg.turn === undefined ? null : msg.turn;
+    // An older host sends no guard: unknown, so this tab shows the four aliases and no banner (fail closed).
+    sessionModelGuard = Array.isArray(msg.modelGuard) ? msg.modelGuard.filter(k => typeof k === 'string') : null;
+    modelChoicesHtml = null;
     renderModelOffer();
     // The terminal bar: the latest prompt (no place in this buffer: it shows) and the bedtime night; both absent
     // from an older host, which is "none", never a stale one.
