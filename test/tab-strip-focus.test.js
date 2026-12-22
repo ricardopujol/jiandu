@@ -191,6 +191,9 @@ test('the page wires both pushes, and the row\'s CSS follows the design', () => 
   // C1/C9: 28 px, 34 when frameless; C3: the app colour; C4: the open tab's accent label and 2 px line, others at 72%.
   assert.match(html, /body\.focus-mode #strip \{[^}]*height: 28px;[^}]*background: var\(--frame-bg, var\(--bg\)\)/);
   assert.match(html, /body\.focus-mode\.frameless #strip \{ height: 34px; \}/);
+  // Miguel G5: an issue picker open across Ctrl+Shift+F sits right under the row, not 6 px below it.
+  assert.match(html, /body\.focus-mode #issues-panel \{ top: 28px; \}/);
+  assert.match(html, /body\.focus-mode\.frameless #issues-panel \{ top: 34px; \}/);
   assert.match(html, /body\.focus-mode \.tab \{[^}]*min-width: 72px;[^}]*opacity: 0\.72;/);
   assert.match(html, /body\.focus-mode \.tab\.open \.label \{[^}]*color: var\(--accent\);[^}]*border-bottom: 2px solid var\(--accent\);/);
 });

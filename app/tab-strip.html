@@ -236,7 +236,9 @@
     /* Focus mode (Ctrl+Shift+F; documentation/DESIGN_FOCUS_COLOUR_FRAME.md): the strip is only the worktree tab row, in the
        selected tab's app colour (--frame-bg, C3) so it and the page's 7 px frame read as one band. 28 px (C1); 34 px in a
        frameless window, where it is still the title bar with its drag area and window buttons (C9). Which tabs and marks is
-       app/tab-lanes.js focusRow's; everything else on the strip is hidden (C8). */
+       app/tab-lanes.js focusRow's; everything else on the strip is hidden (C8).
+       Kept in step by hand (tests pin each): 28 px = FOCUS_ROW_HEIGHT (app/window-chrome-bridge.js) and verify/probe-focus-frame.js;
+       72 px = FOCUS_MIN_TAB (app/tab-lanes.js). */
     #focus-more { display: none; }
     body.focus-mode { background: var(--frame-bg, var(--bg)); }
     body.focus-mode #strip { height: 28px; border-bottom: 0; background: var(--frame-bg, var(--bg)); }
@@ -245,6 +247,9 @@
     body.focus-mode #win-min { margin-left: auto; }
     body.focus-mode #pane { top: 28px; }
     body.focus-mode.frameless #pane { top: 34px; }
+    /* The issue picker, if open when focus mode starts, sits right under the row like the pane (Miguel G5). */
+    body.focus-mode #issues-panel { top: 28px; }
+    body.focus-mode.frameless #issues-panel { top: 34px; }
     /* C4: the open tab's label in the accent with a 2 px accent line under it; the others at 72%; a light hover only. C7: 72 px. */
     body.focus-mode .tab { min-width: 72px; max-width: 200px; border-right: 0; padding: 0 10px; background: transparent;
       box-shadow: none; animation: none; color: var(--frame-text, var(--text)); opacity: 0.72; cursor: pointer; }
