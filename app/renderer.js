@@ -1333,8 +1333,7 @@ const usageGesture = () => { usageGestureAt = Date.now(); };
 const usageGestureLive = () => layoutLoaded && helloSeen && Date.now() - usageGestureAt < 1500;
 let uncountedReveal = false;     // true only while canvasDock's reveal draws: whatever gesture came before, that show is Claude's, not a use
 let hostControls = null;         // the control types the attached host's hello lists; null until it has said (an old host lists no 'lean')
-let leanNight = false;           // a /bedtime night is going in any tab, main's word with the lean state: an animated background never plays then
-let windowFocused = null;        // main's word on whether this window has the keyboard focus; null until it has said (unknown holds still)
+let windowFocused = null;        // main's word on whether this window has the keyboard focus; null until it has said (unknown: the map stays still)
 let leanOn = false;              // lean mode, BACKLOG #62: the whole window is terminal-only; main's word, see the lean block below
 let layoutPushes = 0;            // layouts pushed to this window by main: the probe counts the store writes with it
 
@@ -5953,8 +5952,8 @@ function syncBackgroundImage() {
 // --- lean mode (BACKLOG #62, documentation/DESIGN_LEAN_MODE.md) --------------------------------------------------
 // Main owns ONE window-level state (app/lean-state.js) and tells every tab page; this page does what that means here:
 // only the terminal shows, every panel / poller / animation is suspended, the terminal swaps WebGL for the default
-// renderer, and a GIF or video background holds a still frame. What stays is what makes the project itself: its colours,
-// its terminal theme, a still background, the strip's tab marks and names. app/lean-display.js holds the decisions;
+// renderer, and the background is the lean colour (no picture, no video: #226 L1). What stays is what makes the project itself:
+// its colours, its terminal theme, the strip's tab marks and names. app/lean-display.js holds the decisions;
 // every suspendable thing registers a suspend/resume pair on the one registry below, so a new poller has one place to
 // say how it stops. The page keeps the terminal and the pty untouched: typing, scrollback and `claude` carry on.
 const leanBridge = window.harness && window.harness.lean;
@@ -6009,11 +6008,9 @@ leanSuspender.register('terminal-renderer', { suspend: setTerminalRenderer, resu
 
 // The background (#226 L1, which replaces the 2026-10-09 focused-and-no-night rule): while lean there is no picture and no video.
 // renderer.html paints the lean colour and hides the image; the video is UNLOADED (backgroundPlaybackState carries `lean`:
-// bg-media-display 'unload'), so nothing decodes. Leaving lean gives the video its file back and the image its style.
-function syncLeanMotion() {
-  syncBackgroundPlayback();
-}
-leanSuspender.register('background', { suspend: syncLeanMotion, resume: syncLeanMotion });
+// bg-media-display 'unload'), so nothing decodes. Leaving lean gives the video its file back and the image its style. Focus and
+// the night no longer change the background (Miguel Y2: their re-checks went with the old rule).
+leanSuspender.register('background', { suspend: syncBackgroundPlayback, resume: syncBackgroundPlayback });
 
 // The working agents go to MAIN, which hands the tab strip the window's whole set to draw as still portraits next to the lean chip
 // (BACKLOG #62, Ricardo's option C; app/lean-faces.js, app/tab-strip.js). They come from the roster events already arriving: no polling.
@@ -6031,9 +6028,7 @@ function paintLeanFaces() {
 function applyLean(payload) {
   const s = leanDisplay.normalize(payload);
   const on = s.on;
-  const nightChanged = s.night !== leanNight;
-  leanNight = s.night;
-  if (on === leanOn) { if (nightChanged) syncLeanMotion(); return; }
+  if (on === leanOn) return;
   leanOn = on;
   mapView();                       // lean stops the map outright; leaving lean draws it again
   if (on) usage('lean:on');
@@ -7668,7 +7663,6 @@ if (window.harness && window.harness.onWindowFocus) {
     applyDim(dim);
     document.body.classList.toggle('unfocused', !focused);
     windowFocused = focused === true;
-    syncLeanMotion();
     mapView();                     // the map moves only while the window is focused
     if (windowFocused) mapPollNow();
   });
