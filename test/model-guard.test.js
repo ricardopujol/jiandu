@@ -11,7 +11,6 @@ const path = require('path');
 const { tmpDir } = require('./tmp-dir');
 
 const guard = require('../host/model-guard');
-const { ptyEnv } = require('../host/pty-env');
 
 function folders(files) {
   const root = tmpDir('model-guard-');
@@ -36,8 +35,9 @@ test('a first-party session with no routing keys answers an empty list', () => {
 
 test('pty-only provider: the provider env Jiandu hands the pty (OpenRouter base URL) is found', () => {
   const { configDir, cwd } = folders({});
-  // host/pty-env.js puts the provider's env into the claude session's pty, never into main's process.env.
-  const env = ptyEnv({ kind: 'branch', base: { PATH: 'x' }, providerEnv: { ANTHROPIC_BASE_URL: 'https://openrouter.ai/api', ANTHROPIC_AUTH_TOKEN: 'secret' } });
+  // What host/pty-env.js hands a claude session's pty with Jiandu's provider on: the person's env plus the provider's,
+  // which main's process.env never holds (written out here: this test stays out of Stryker's pty-env run).
+  const env = { PATH: 'x', CLAUDE_CUSTOM_SESSION: '1', ANTHROPIC_BASE_URL: 'https://openrouter.ai/api', ANTHROPIC_AUTH_TOKEN: 'secret' };
   assert.deepStrictEqual(sessionGuard({ env, cwd, configDir }), ['ANTHROPIC_BASE_URL']);
 });
 

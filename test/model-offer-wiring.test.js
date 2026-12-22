@@ -43,7 +43,5 @@ test('project window: Ctrl+Shift+M does nothing on a shell tab, and focuses the 
   const start = pw.indexOf("action === 'model-menu'");
   const branch = pw.slice(start, pw.indexOf("else if (action === 'shortcuts')", start));
   assert.match(branch, /isShellKey\(sel\) \? null : selectedView\(\)/);
-  const focus = branch.indexOf('v.webContents.focus()');
-  const open = branch.indexOf('window.openModelMenu');
-  assert.ok(focus !== -1 && open !== -1 && focus < open, 'focus first, then open');
+  assert.match(branch, /v\.webContents\.focus\(\);\s*v\.webContents\.executeJavaScript\('window\.openModelMenu/, 'focus first, then open');
 });
