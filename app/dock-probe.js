@@ -786,7 +786,7 @@ function install() {
         if (a.what === 'noBg') {
           const b = document.body;
           if (a.on === true) { b.dataset.probeBgClasses = ['has-bg', 'has-custom-bg'].filter(c => b.classList.contains(c)).join(' '); b.classList.remove('has-bg', 'has-custom-bg'); }
-          else if (typeof b.dataset.probeBgClasses === 'string') { for (const c of b.dataset.probeBgClasses.split(' ').filter(Boolean)) b.classList.add(c); delete b.dataset.probeBgClasses; }
+          else if (typeof b.dataset.probeBgClasses === 'string') { for (const c of b.dataset.probeBgClasses.split(' ').filter(c => c !== '')) b.classList.add(c); delete b.dataset.probeBgClasses; }
           return JSON.stringify({ ok: true, hasBg: b.classList.contains('has-bg') });
         }
         if (a.what === 'inputKey') {
