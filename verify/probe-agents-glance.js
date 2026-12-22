@@ -103,11 +103,18 @@ app.whenReady().then(async () => {
     // G1: the faces over the terminal.
     const faces = await until('(() => { const g = document.getElementById("agents-glance"); if (!g || g.hidden) return null; const f = [...g.querySelectorAll(".glance-face")];' +
       ' return f.length === 3 ? JSON.stringify(f.map(x => x.title)) : null; })()', 15000);
-    check('G1: one face per WORKING agent (the stressed one is not), with "name · state · file" hovers', faces === JSON.stringify([
-      'probe-builder · working', 'probe-dexter · working · app/model-catalog.js', 'probe-miguel · working · ' + outside]), faces);
+    // Miguel's last call was a Read: its card says "reading" for the read's 5 s linger (host/mood-machine.js TOOL_LINGER_MS), then "working".
+    const titles = faces ? JSON.parse(faces) : [];
+    check('G1: one face per WORKING agent (the stressed one is not), with "name · state · file" hovers', titles.length === 3
+      && titles[0] === 'probe-builder · working' && titles[1] === 'probe-dexter · working · app/model-catalog.js'
+      && new RegExp('^probe-miguel · (reading|working) · ' + outside.replace(/[\\\\.]/g, '\\\\$&') + '$').test(titles[2]), faces);
+    // The faces' own initials placeholders (images are off in a fresh profile) are the portraits; no NAME is written beside them.
     const box = JSON.parse(await js('JSON.stringify((() => { const g = document.getElementById("agents-glance").getBoundingClientRect(); const t = document.getElementById("termwrap").getBoundingClientRect();' +
       ' return { left: g.left, right: g.right, top: g.top, width: g.width, height: g.height, termRight: t.right, termTop: t.top, words: document.getElementById("agents-glance").textContent }; })())'));
-    check('G1: top right of the terminal, only as wide as its faces, no words', box.termRight - box.right < 40 && box.top - box.termTop < 60 && box.width < 100 && box.words === '', box);
+    check('G1: top right of the terminal, only as wide as its faces, no names written', box.termRight - box.right < 40 && box.top - box.termTop < 60 && box.width < 100 && !/probe/.test(box.words), box);
+    // The picture now, before the roster panel is placed (the probe's fallback lifts it over the terminal's right side).
+    await shot('agents-glance-strip.png', { x: Math.max(0, Math.floor(box.termRight) - 420), y: Math.max(0, Math.floor(box.termTop)), width: 420, height: 90 });
+    await shot('agents-glance-window.png');
 
     // G3: the file line.
     const files = JSON.parse(await js('JSON.stringify(["probe-dexter", "probe-miguel", "probe-builder"].map((a) => { const f = document.querySelector(\\'#agents .agent[data-agent="\\' + a + \\'"] .agent-file\\'); return f ? [f.textContent, f.title] : null; }))'));
@@ -131,9 +138,8 @@ app.whenReady().then(async () => {
     const o1 = open1 ? JSON.parse(open1) : {};
     check('G2: the card opens in place, larger portrait, state, "Now:", Open log; the other cards stay', !!open1 && o1.face >= 60 && /Now: Review the dexter diff/.test(o1.text) && o1.log && o1.others === 4, open1);
     check('G2: the log did NOT open on the card click', await js('!(agentLog && agentLog.open)'));
-    await shot('agents-glance-window.png');
-    const stripRect = JSON.parse(await js('JSON.stringify((() => { const g = document.getElementById("agents-glance").getBoundingClientRect(); return { x: Math.max(0, Math.floor(g.left) - 160), y: Math.max(0, Math.floor(g.top) - 10), width: Math.ceil(g.width) + 170, height: Math.ceil(g.height) + 20 }; })())'));
-    await shot('agents-glance-strip.png', stripRect);
+    const openRect = JSON.parse(await js('JSON.stringify((() => { const b = document.querySelector("[data-panel=agents]").getBoundingClientRect(); return { x: Math.max(0, Math.floor(b.left)), y: Math.max(0, Math.floor(b.top)), width: Math.ceil(b.width), height: Math.min(Math.ceil(b.height), window.innerHeight - Math.max(0, Math.floor(b.top))) }; })())'));
+    await shot('agents-glance-open-card.png', openRect);
 
     check('G2: a click on the stressed card lands', await clickOn(card('probe-stressed') + ' .state'));
     const open2 = await until('(() => { const a = document.querySelector(' + JSON.stringify(card('probe-dexter')) + '); const b = document.querySelector(' + JSON.stringify(card('probe-stressed')) + ');' +
