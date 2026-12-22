@@ -151,6 +151,7 @@ const { markFromEnv } = require('./probe-mark');
 const { pickerPayload, createProjectsReader } = require('./project-picker');
 const { resolveLaunchTarget, pickShell, shellEnv } = require('./launch-target');
 const { ptyEnv } = require('./pty-env');
+const { sessionGuard } = require('./model-guard');
 const { samePath } = require('./project-path');
 const { lockPathFor, acquire: acquireSessionLock, release: releaseSessionLock,
         updateOwn: updateSessionLock, readHolder } = require('./session-lock');
@@ -1891,6 +1892,15 @@ const INHERITED_SESSION_VARS = [
   'CLAUDE_CUSTOM_MOD_TOKEN',
 ];
 
+// PR #291 Dexter 1: the model-routing key NAMES this tab's claude runs with (host/model-guard.js), from the same env
+// startSession hands the pty (the provider's included) and the settings files the CLI merges here. Read at each hello,
+// so a settings change shows at the next attach. A shell tab has no model: null.
+function modelGuardNow() {
+  if (SHELL) return null;
+  const env = ptyEnv({ kind: SIDE ? 'side' : 'branch', base: cleanEnv(), providerEnv });
+  return sessionGuard({ env, cwd: CWD, configDir: claudeConfigDir({ env, cwd: CWD }) });
+}
+
 function cleanEnv() {
   const env = { ...process.env };
   for (const k of INHERITED_SESSION_VARS) delete env[k];
@@ -3135,6 +3145,9 @@ wss.on('connection', (ws, req) => {
     roster: mood.roster().map(r => describe(r.agent, r.state, r.detail)),
     // host/turn-state.js: 'idle' | 'turn' | 'prompt', or null before the session has started
     turn: turnState.snapshot(),
+    // PR #291: the model-routing key names this session runs with (never values), or null when unknown; the page shows
+    // the catalogue's names and the new-model banner only for a first-party session (app/claude-model-catalog.js sessionView).
+    modelGuard: modelGuardNow(),
     // The terminal bar: the latest main-session prompt (null: none yet) and the bedtime night (null: no night).
     prompt: promptKeeper.snapshot(),
     chat: chatFeed.snapshot(),
