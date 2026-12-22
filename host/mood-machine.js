@@ -477,11 +477,14 @@ function createMoodMachine({ now = Date.now, idleMs = IDLE_MS, stallMs = STALL_M
   }
   // A drawn row also says which run it is (PR #239 Dexter 4): a live one's `agentId` (its task id, for its own Pause), and
   // `ended: true` on a finish still flashing (no Pause: it isn't running).
+  // BACKLOG #101 (PR #294 Miguel 1 / Dexter 2): a live row also carries its OWN run's task line (the spawn's description) as `task`;
+  // a finish still flashing carries none, so no card says "Now:" for another run's work.
   function instancesOf(agent, rows = rowsOf(agent)) {
     if (rows.length < 2) return null;
     return rows.map(({ serial, live, inv, ...row }) => {
       if (!live) return { ...row, ended: true };
-      return typeof inv.agentId === 'string' && inv.agentId ? { ...row, agentId: inv.agentId } : row;
+      const out = typeof inv.agentId === 'string' && inv.agentId ? { ...row, agentId: inv.agentId } : row;
+      return typeof inv.description === 'string' && inv.description.trim() !== '' ? { ...out, task: inv.description.trim() } : out;
     });
   }
   // What instancesOf would draw, as one compact string, for change detection: every field it puts on a row. Built on every

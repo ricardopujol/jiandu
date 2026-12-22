@@ -61,6 +61,16 @@ test('the host puts each instance on the mood frame with its own portrait', () =
   assert.match(host, /const own = fileShown\(agentFiles\.fileFor\(i\.agentId\)\);\s*if \(own\) card\.file = own;/);
 });
 
+test('instanceRows (PR #294 Miguel 1 / Dexter 2): each instance card says its own run\'s "Now:", never the newest run\'s', () => {
+  const cards = D.instanceRows(row({ task: 'Review PR 13', instances: [
+    { id: 't1', state: 'working', detail: 'working', task: 'Review PR 12' },
+    { id: 't2', state: 'working', detail: 'working', task: 'Review PR 13' },
+    { id: 't3', state: 'happy', detail: 'happy', ended: true },
+  ] }));
+  assert.deepStrictEqual(cards.map(c => c.task), ['Review PR 12', 'Review PR 13', undefined]);
+  assert.ok(!('task' in cards[2]), 'a finished run with no task of its own has none, not the name\'s');
+});
+
 test('instanceRows (#200): each instance card carries its own run\'s file, never the name\'s', () => {
   const cards = D.instanceRows(row({ file: 'app/name.js', instances: [
     { id: 'toolu_A', state: 'working', detail: 'reading', file: 'app/a.js' },
