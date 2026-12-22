@@ -335,6 +335,18 @@ async function partC(tmp) {
     check('a working report arrives on the first prompt', Boolean(working), `host log tail: ${h.out.split('\n').slice(-3).join(' | ')}`);
     await until(() => win.of('program-status').find(f => f.root && f.root.state === 'done'), 60000, 200);
     console.log('   states after the turn: ' + JSON.stringify(win.of('program-status').map(f => f.root && f.root.state)));
+    // PR #295 Miguel M1: what the CLI's own `working` reports SAY (the chat's working line shows a working msg first), over a turn
+    // that runs one shell command. A measurement: printed, never failed.
+    await sleep(1500);
+    win.type('Use the Bash tool to run the command: echo probe-7501-marker . Then reply with the single word ok.');
+    await sleep(500);
+    win.type('\r');
+    const t1 = Date.now();
+    await until(() => win.of('program-status').filter(f => f.root && f.root.state === 'done').length >= 2 || Date.now() - t1 > 90000, 95000, 300);
+    const said = win.of('program-status').filter(f => f.root).map(f => ({ state: f.root.state, kind: f.root.kind || null, title: f.root.title || null, msg: f.root.msg || null }));
+    console.log('   MEASURED every root report (state, kind, title, msg) over both turns: ' + JSON.stringify(said));
+    console.log('   MEASURED a working report that carried a msg or title: ' + JSON.stringify(said.filter(r => r.state === 'working' && (r.msg || r.title))));
+    console.log('   MEASURED the shell command text in any report: ' + said.some(r => /probe-7501-marker/.test(`${r.title} ${r.msg}`)));
   } finally {
     win.type('\x03'); await sleep(300); win.type('\x03');
     win.close();
