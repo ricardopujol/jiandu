@@ -2,17 +2,26 @@
 /**
  * The conversation the chat view shows (BACKLOG #157, documentation/DESIGN_CHAT_VIEW.md).
  *
- *   createChatFeed({ now }) -> { handle(event) -> changed, snapshot() -> { messages, working },
+ *   createChatFeed({ now }) -> { note(event) -> frame | null, handle(event) -> changed, doing() -> string | null,
+ *                                snapshot() -> { messages, working, doing },
  *                                pendingHistory() -> path | null, seedHistory(messages) -> changed }
+ *
+ *   note(event) is what the host calls: { type: 'chat', chat: snapshot() } when the conversation or `working` changed,
+ *   { type: 'chat-doing', doing } when only the task changed (a small frame: a tool call never re-sends the messages,
+ *   PR #295 Miguel I1), else null. handle(event) answers only whether the conversation or `working` changed.
  *
  * Built from the CLI's own hooks and from nothing else, the way host/prompt-keeper.js is:
  *   UserPromptSubmit.prompt         -> a "you" message
  *   Stop.last_assistant_message     -> a Claude message (the CLI's recommended source, over parsing the transcript)
  * A tool call, its result, a dialog and everything a subagent says never become a message: the chat is Ricardo <-> Claude.
- * The one thing a tool call gives is `doing` (#206): the main session's last tool call in this turn as a short form
- * (toolShortForm: the tool and its target, never a command line), for the "Claude is working" line; null outside a turn.
+ * The one thing a tool call gives is `doing` (#206, R5 of DESIGN_ROUND_2026-12-22): the tool the main session is running
+ * NOW, as a short form (toolShortForm), for the "Claude is working" line. Only a tool in SHOWN_TOOLS counts: one whose
+ * PreToolUse, PostToolUse AND PostToolUseFailure all reach the host (host/settings-writer.js; test/chat-working-line.test.js
+ * pins it), so its end is always heard. It is set at the PreToolUse and cleared at that call's Post / PostToolUseFailure, at
+ * a new prompt and at the turn's end. A tool the host never hears about can never be named as if it were running.
  * A prompt that is another session's message (`<cross-session-message ...>`) is a one-line note and its content is
- * dropped. `working` is true from a prompt until the turn's Stop (or StopFailure / SessionEnd).
+ * dropped. `working` is true from a prompt until the turn's Stop, StopFailure, SessionEnd or Notification idle_prompt
+ * (Esc fires no Stop); each of those clears `doing` too.
  *
  * Earlier messages come from the transcript, which is internal to the CLI and "can break on any release": a resume
  * asks for it ONCE (pendingHistory), host/chat-transcript.js parses it tolerantly, and seedHistory puts what it found
@@ -34,27 +43,25 @@ const DOING_MAX = 120;
 
 const isMain = (p) => !(typeof p.agent_id === 'string' && p.agent_id !== '');
 
-// #206: one line, at most DOING_MAX characters; anything that is not a non-blank string is absent (null), never "undefined".
+// #206: one line, at most DOING_MAX code points; anything that is not a non-blank string is absent (null), never "undefined".
 const oneLine = (s) => (typeof s === 'string' ? s.replace(/\s+/g, ' ').trim() : '');
-const baseName = (p) => oneLine(p).split(/[\\/]/).filter(Boolean).pop() || '';
-const TARGETS = [
-  [new Set(['Read', 'Edit', 'Write', 'MultiEdit']), (i) => baseName(i.file_path)],
-  [new Set(['NotebookEdit']), (i) => baseName(i.notebook_path)],
-  [new Set(['Grep', 'Glob']), (i) => oneLine(i.pattern)],
-  // A shell call's command can hold a secret: only the description the model wrote for it is shown.
-  [new Set(['Bash', 'PowerShell']), (i) => oneLine(i.description)],
-  [new Set(['Agent', 'Task']), (i) => oneLine(i.description) || oneLine(i.subagent_type)],
-];
+// R5: the tools whose whole life the host hears (Pre, Post and PostToolUseFailure all hooked), and what each shows besides its name.
+// Only what the model wrote ABOUT the call is shown, never the call's own arguments (a command, a pattern, a path can hold a secret,
+// PR #295 Dexter 2): a shell call's description, an agent call's description or type. Read, Grep, Glob, Edit, Write and the rest are
+// not here: their PostToolUseFailure (and for Read / Grep / Glob their PostToolUse) is not hooked, so their end could go unheard.
+const SHOWN_TOOLS = new Map([
+  ['Bash', (i) => oneLine(i.description)],
+  ['Agent', (i) => oneLine(i.description) || oneLine(i.subagent_type)],
+  ['Task', (i) => oneLine(i.description) || oneLine(i.subagent_type)],
+]);
 
-/** A tool call as "Tool: target", or "Tool" when it has no target this knows; null with no tool name. */
+/** A shown tool's call as "Tool: what it is for", or "Tool" with no description; null for a tool not in SHOWN_TOOLS. */
 function toolShortForm(name, input) {
   const tool = oneLine(name);
-  if (tool === '') return null;
-  const i = input && typeof input === 'object' ? input : {};
-  const row = TARGETS.find(([names]) => names.has(tool));
-  const target = row ? row[1](i) : '';
-  const out = target ? `${tool}: ${target}` : tool;
-  return out.length <= DOING_MAX ? out : `${out.slice(0, DOING_MAX - 1).replace(/[\uD800-\uDBFF]$/, '')}…`;
+  if (!SHOWN_TOOLS.has(tool)) return null;
+  const target = SHOWN_TOOLS.get(tool)(input && typeof input === 'object' ? input : {});
+  const out = Array.from(target ? `${tool}: ${target}` : tool);          // code points: a cut never halves a character (Dexter 5)
+  return out.length <= DOING_MAX ? out.join('') : `${out.slice(0, DOING_MAX - 1).join('')}…`;
 }
 const cut = (text) => (text.length <= TEXT_MAX ? { text, truncated: false }
   : { text: text.slice(0, TEXT_MAX).replace(/[\uD800-\uDBFF]$/, ''), truncated: true });
@@ -62,7 +69,7 @@ const cut = (text) => (text.length <= TEXT_MAX ? { text, truncated: false }
 function createChatFeed({ now = Date.now } = {}) {
   let messages = [];
   let working = false;
-  let doing = null;            // #206: the main session's last tool call this turn (toolShortForm), only ever set while `working`
+  let running = [];            // R5: the main session's shown tool calls now running, oldest first: { id (tool_use_id or null), tool, text }; only while `working`
   let seq = 0;
   let transcriptPath = null;
   let wantHistory = false;
@@ -81,7 +88,7 @@ function createChatFeed({ now = Date.now } = {}) {
     const changed = messages.length > 0 || working;
     messages = [];
     working = false;
-    doing = null;
+    running = [];
     stopReply = null;
     return changed;
   }
@@ -102,19 +109,29 @@ function createChatFeed({ now = Date.now } = {}) {
       return reset();
     }
     if (!isMain(p)) return false;
-    // A turn's end clears its task too; `doing` is only set while working, so these changes always come with `working` falling.
-    if (event === 'Stop' || event === 'StopFailure' || event === 'SessionEnd' || (event === 'Notification' && p.notification_type === 'idle_prompt')) doing = null;
+    // A turn's end clears its running calls too (a denied or interrupted call fires no Post).
+    if (event === 'Stop' || event === 'StopFailure' || event === 'SessionEnd' || (event === 'Notification' && p.notification_type === 'idle_prompt')) running = [];
+    const useId = typeof p.tool_use_id === 'string' && p.tool_use_id !== '' ? p.tool_use_id : null;
     switch (event) {
       case 'PreToolUse': {
-        if (!working) return false;
-        const next = toolShortForm(p.tool_name, p.tool_input);
-        if (next === null || next === doing) return false;
-        doing = next;
-        return true;
+        const text = working ? toolShortForm(p.tool_name, p.tool_input) : null;
+        // the same call heard twice (two hook entries can match one tool) is one call: by its id, or with no id the same newest call
+        const seen = useId !== null ? running.some(r => r.id === useId) : running.length > 0 && running[running.length - 1].id === null && running[running.length - 1].text === text;
+        if (text !== null && !seen) running.push({ id: useId, tool: oneLine(p.tool_name), text });
+        return false;        // the task is not the conversation: note() sends it in its own frame
+      }
+      case 'PostToolUse':
+      case 'PostToolUseFailure': {
+        // that call ended: by its id, else (no id) the newest running call of the same tool
+        const tool = oneLine(p.tool_name);
+        let at = useId !== null ? running.findIndex(r => r.id === useId) : -1;
+        if (at < 0 && useId === null) at = running.map(r => r.tool).lastIndexOf(tool);
+        if (at >= 0) running.splice(at, 1);
+        return false;
       }
       case 'UserPromptSubmit': {
         working = true;
-        doing = null;
+        running = [];
         if (typeof p.prompt !== 'string' || p.prompt.trim() === '') return true;
         if (CROSS_SESSION.test(p.prompt)) push('note', NOTE_TEXT);
         else if (HARNESS_PROMPT.test(p.prompt)) return true;     // a background task's or a teammate's notice starts a turn but isn't the person's words
@@ -159,6 +176,17 @@ function createChatFeed({ now = Date.now } = {}) {
     if (!ev || typeof ev !== 'object' || typeof ev.event !== 'string') return false;
     return apply(ev.event, ev.payload && typeof ev.payload === 'object' ? ev.payload : {});
   }
+
+  const doing = () => (running.length > 0 ? running[running.length - 1].text : null);
+
+  function note(ev) {
+    const was = doing();
+    if (handle(ev)) return { type: 'chat', chat: snapshot() };
+    const now = doing();
+    return now !== was ? { type: 'chat-doing', doing: now } : null;
+  }
+
+  const snapshot = () => ({ messages: messages.map(m => ({ ...m })), working, doing: doing() });
 
   const key = (m) => `${m.role}\u0000${m.text}`;
 
@@ -222,14 +250,16 @@ function createChatFeed({ now = Date.now } = {}) {
   }
 
   return {
+    note,
     handle,
+    doing,
     expandReply,
     lastReplyId: () => stopReply,
     transcriptPath: () => transcriptPath,
-    snapshot: () => ({ messages: messages.map(m => ({ ...m })), working, doing }),
+    snapshot,
     pendingHistory: () => (wantHistory ? transcriptPath : null),
     seedHistory,
   };
 }
 
-module.exports = { createChatFeed, toolShortForm, TEXT_MAX, MESSAGE_CAP, DOING_MAX };
+module.exports = { createChatFeed, toolShortForm, SHOWN_TOOLS: [...SHOWN_TOOLS.keys()], TEXT_MAX, MESSAGE_CAP, DOING_MAX };

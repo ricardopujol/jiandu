@@ -1,30 +1,34 @@
 'use strict';
 /**
- * #206: the chat view's "Claude is working" line says what the turn is doing.
+ * #206: the chat view's "Claude is working" line says what the turn is doing (R4, and R5/R6 of DESIGN_ROUND_2026-12-22 after PR #295's review).
  *
  *   app/chat-display.js workingLine({ program, doing })  picks the text: the CLI's own status (OSC 7501) when it is working and says
- *                                                         something, else the last tool call's short form, else the plain line
- *   host/chat-feed.js toolShortForm(name, input)          the short form: the tool and its target, never a command line
- *   host/chat-feed.js snapshot().doing                    the main session's last tool call in this turn, null outside one
+ *                                                         something, else the tool running now, else the plain line
+ *   host/chat-feed.js toolShortForm(name, input)          a shown tool's short form: its name and what the model wrote about the call
+ *   host/chat-feed.js doing() / note(event)               the shown tool running now (null when none), and the frame a hook event sends
  *
- * The invariant: the line is never a guess and never shows "undefined" or "null".
+ * The invariants: the line is never a guess (a tool is named only while it runs, and only a tool whose end the host always hears), never
+ * shows "undefined" or "null", never a command, a pattern or a path.
  */
 const test = require('node:test');
 const assert = require('node:assert');
 const fc = require('fast-check');
 
 const { workingLine, WORKING_PLAIN } = require('../app/chat-display');
-const { createChatFeed, toolShortForm } = require('../host/chat-feed');
+const { createChatFeed, toolShortForm, SHOWN_TOOLS, DOING_MAX } = require('../host/chat-feed');
+const { buildHarnessSettings } = require('../host/settings-writer');
 
 const working = (msg) => ({ state: 'working', kind: null, msg, progress: null });
 
+// --- the picker --------------------------------------------------------------------------------------------------------------
+
 test('the CLI\'s own status comes first when it is working and says something', () => {
-  assert.strictEqual(workingLine({ program: working('Running the tests'), doing: 'Read: a.js' }), 'Claude is working · Running the tests');
+  assert.strictEqual(workingLine({ program: working('Running the tests'), doing: 'Bash: Run it' }), 'Claude is working · Running the tests');
 });
 
-test('with no word from the CLI, the last tool call\'s short form', () => {
-  assert.strictEqual(workingLine({ program: working(null), doing: 'Read: a.js' }), 'Claude is working · Read: a.js');
-  assert.strictEqual(workingLine({ program: null, doing: 'Bash' }), 'Claude is working · Bash');
+test('with no word from the CLI, the tool running now', () => {
+  assert.strictEqual(workingLine({ program: working(null), doing: 'Bash: Run it' }), 'Claude is working · Bash: Run it');
+  assert.strictEqual(workingLine({ program: null, doing: 'Bash' }), 'Claude is working · Bash', 'no 7501 status known at all (an older host or the OS ConPTY)');
 });
 
 test('with neither, the plain line as before', () => {
@@ -34,15 +38,24 @@ test('with neither, the plain line as before', () => {
   assert.strictEqual(workingLine(), WORKING_PLAIN);
 });
 
-test('a status that is not "working" is not the task (a blocked or done message is about something else)', () => {
+test('R5 / Dexter 3: a CLI status that is known and not "working" names no tool (a denied or interrupted call fires no Post)', () => {
   for (const state of ['blocked', 'done', 'error', 'idle']) {
-    assert.strictEqual(workingLine({ program: { state, msg: 'Allow Bash?' }, doing: 'Bash' }), 'Claude is working · Bash', state);
+    assert.strictEqual(workingLine({ program: { state, msg: 'Allow Bash?' }, doing: 'Bash: Delete the build folder' }), WORKING_PLAIN, state);
   }
 });
 
 test('the text is one line: newlines and runs of spaces become one space; blank counts as absent', () => {
   assert.strictEqual(workingLine({ program: working('  Building\n\nthe\tapp  '), doing: null }), 'Claude is working · Building the app');
   assert.strictEqual(workingLine({ program: working(' \n '), doing: '  ' }), WORKING_PLAIN);
+});
+
+test('Dexter 5: a status cut mid-character upstream leaves no half character on the line', () => {
+  const { clean } = require('../app/program-status-display');
+  const line = workingLine({ program: clean({ state: 'working', msg: 'x'.repeat(299) + '😀' }) });
+  assert.doesNotMatch(line, /[\uD800-\uDBFF]$/);
+  assert.ok(line.endsWith('x'));
+  assert.strictEqual(workingLine({ doing: '\uDC00Bash' }), 'Claude is working · Bash', 'a lone low surrogate too');
+  assert.strictEqual(workingLine({ doing: 'Bash: 😀' }), 'Claude is working · Bash: 😀', 'a whole pair stays');
 });
 
 // Strings that do not themselves contain the words: whatever the line shows that matches came from this code, not the input.
@@ -56,93 +69,165 @@ test('property: whatever arrives, the line starts with "Claude is working" and n
     const line = workingLine({ program: p, doing });
     return typeof line === 'string' && line.startsWith('Claude is working') && !BAD.test(line) && !line.includes('\n');
   }));
-  // and an absent value is never printed as a word
   for (const v of [undefined, null, 0, false, {}, []]) {
-    const line = workingLine({ program: working(v), doing: v });
-    assert.strictEqual(line, WORKING_PLAIN, String(v));
+    assert.strictEqual(workingLine({ program: working(v), doing: v }), WORKING_PLAIN, String(v));
   }
 });
 
-test('toolShortForm: a file tool names the file, not the path', () => {
-  assert.strictEqual(toolShortForm('Read', { file_path: 'C:\\Users\\x\\app\\renderer.js' }), 'Read: renderer.js');
-  assert.strictEqual(toolShortForm('Edit', { file_path: '/home/x/a.md' }), 'Edit: a.md');
-  assert.strictEqual(toolShortForm('NotebookEdit', { notebook_path: 'C:/n/b.ipynb' }), 'NotebookEdit: b.ipynb');
+// --- the short form ----------------------------------------------------------------------------------------------------------
+
+test('R5: the shown tools are exactly the ones whose PreToolUse, PostToolUse and PostToolUseFailure all reach the host', () => {
+  // the always-on entries only: a shown tool must not depend on an opt-in entry (host/host.js turns them on today, but need not)
+  const s = buildHarnessSettings({ helperPath: 'h.exe', pipeName: 'p' });
+  const hooked = (event, tool) => (s.hooks[event] || []).some(e => new RegExp(`^(?:${e.matcher})$`).test(tool));
+  for (const tool of SHOWN_TOOLS) {
+    for (const event of ['PreToolUse', 'PostToolUse', 'PostToolUseFailure']) assert.ok(hooked(event, tool), `${tool} ${event} is hooked`);
+  }
+  // ...and a tool the host hears only half of is never shown (its end could go unheard: Dexter 1)
+  for (const tool of ['Read', 'Grep', 'Glob', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'PowerShell', 'WebFetch', 'Skill', 'mcp__x__y', 'TaskStop']) {
+    assert.ok(!SHOWN_TOOLS.includes(tool), tool);
+    assert.strictEqual(toolShortForm(tool, { file_path: 'C:/a/b.js', pattern: 'p', description: 'd', command: 'c' }), null, tool);
+  }
 });
 
-test('toolShortForm: a search names its pattern', () => {
-  assert.strictEqual(toolShortForm('Grep', { pattern: 'chat-working', path: 'C:/x' }), 'Grep: chat-working');
-  assert.strictEqual(toolShortForm('Glob', { pattern: '**/*.js' }), 'Glob: **/*.js');
-});
-
-test('toolShortForm: a shell call shows its own description, never the command', () => {
+test('a shell call shows its own description, never the command', () => {
   assert.strictEqual(toolShortForm('Bash', { command: 'curl -H "Authorization: SECRET" x', description: 'Fetch the page' }), 'Bash: Fetch the page');
   assert.strictEqual(toolShortForm('Bash', { command: 'echo SECRET' }), 'Bash');
-  assert.strictEqual(toolShortForm('PowerShell', { command: 'Get-Item SECRET' }), 'PowerShell');
 });
 
-test('toolShortForm: an agent call names its task, else its type', () => {
+test('R6 / Dexter 2: a search\'s pattern never shows (Grep and Glob are not shown at all: their end is not heard)', () => {
+  assert.strictEqual(toolShortForm('Grep', { pattern: 'ghp_9fK2xQ7LmB4tR8vN1cZ5wY3hJ6dE0aP2sU4k' }), null);
+  assert.strictEqual(toolShortForm('Glob', { pattern: '**/secret-*.env' }), null);
+});
+
+test('an agent call names its task, else its type', () => {
   assert.strictEqual(toolShortForm('Agent', { subagent_type: 'Explore', description: 'Find the chat CSS' }), 'Agent: Find the chat CSS');
   assert.strictEqual(toolShortForm('Task', { subagent_type: 'Explore' }), 'Task: Explore');
 });
 
-test('toolShortForm: an unknown tool is its name; no name is null; a long target is cut', () => {
-  assert.strictEqual(toolShortForm('mcp__x__y', { anything: 'SECRET' }), 'mcp__x__y');
+test('odd inputs: no name is null; no input is the name; a long description is cut by code point, never mid-character', () => {
   assert.strictEqual(toolShortForm('', {}), null);
-  assert.strictEqual(toolShortForm(undefined, { file_path: 'a.js' }), null);
-  assert.strictEqual(toolShortForm('Read', null), 'Read');
-  assert.strictEqual(toolShortForm('Read', { file_path: 42 }), 'Read');
-  assert.ok(toolShortForm('Grep', { pattern: 'x'.repeat(5000) }).length <= 120);
+  assert.strictEqual(toolShortForm(undefined, { description: 'a' }), null);
+  assert.strictEqual(toolShortForm('Bash', null), 'Bash');
+  assert.strictEqual(toolShortForm('Bash', { description: 42 }), 'Bash');
+  const long = toolShortForm('Bash', { description: '😀'.repeat(500) });
+  assert.strictEqual(Array.from(long).length, DOING_MAX);
+  assert.ok(long.endsWith('…'));
+  assert.doesNotMatch(long, /[\uD800-\uDBFF]…$/, 'the cut keeps whole characters');
 });
 
 test('property: toolShortForm never carries a command, and never says undefined or null', () => {
   const marker = 'CMDMARKER';
-  const keys = fc.constantFrom('file_path', 'notebook_path', 'pattern', 'description', 'subagent_type', 'path', 'other');
-  fc.assert(fc.property(fc.constantFrom('Bash', 'PowerShell', 'Read', 'Grep', 'Glob', 'Agent', 'Task', 'Other'), fc.dictionary(keys, junk), (name, extra) => {
+  const keys = fc.constantFrom('file_path', 'pattern', 'description', 'subagent_type', 'path', 'other');
+  fc.assert(fc.property(fc.constantFrom(...SHOWN_TOOLS, 'Read', 'Grep', 'Other'), fc.dictionary(keys, junk), (name, extra) => {
     const out = toolShortForm(name, { ...extra, command: marker });
+    if (!SHOWN_TOOLS.includes(name)) return out === null;
     return typeof out === 'string' && out.startsWith(name) && !out.includes(marker) && !BAD.test(out) && !out.includes('\n');
   }));
 });
 
+// --- the feed ----------------------------------------------------------------------------------------------------------------
+
 const ev = (event, payload = {}) => ({ event, payload });
 const START = ev('SessionStart', { source: 'startup', session_id: 's1' });
+const turn = () => { const f = createChatFeed(); f.handle(START); f.handle(ev('UserPromptSubmit', { prompt: 'go' })); return f; };
+const pre = (tool, input, id) => ev('PreToolUse', { tool_name: tool, tool_input: input, ...(id ? { tool_use_id: id } : {}) });
+const post = (tool, id, event = 'PostToolUse') => ev(event, { tool_name: tool, ...(id ? { tool_use_id: id } : {}) });
 
-test('chat feed: the main session\'s tool call during a turn is the snapshot\'s `doing`; it adds no message', () => {
-  const f = createChatFeed();
-  f.handle(START);
-  assert.strictEqual(f.snapshot().doing, null);
-  f.handle(ev('UserPromptSubmit', { prompt: 'fix it' }));
-  assert.strictEqual(f.handle(ev('PreToolUse', { tool_name: 'Read', tool_input: { file_path: 'C:/a/b.js' } })), true);
-  assert.strictEqual(f.snapshot().doing, 'Read: b.js');
-  assert.strictEqual(f.handle(ev('PreToolUse', { tool_name: 'Read', tool_input: { file_path: 'C:/z/b.js' } })), false, 'the same short form changes nothing');
-  assert.strictEqual(f.snapshot().messages.length, 1);
+test('R5 / Dexter 4: a tool is named from its PreToolUse to its PostToolUse, not after', () => {
+  const f = turn();
+  f.handle(pre('Bash', { description: 'Run the tests' }, 't1'));
+  assert.strictEqual(f.doing(), 'Bash: Run the tests');
+  f.handle(post('Bash', 't1'));
+  assert.strictEqual(f.doing(), null, 'Claude writing its answer after the call is not "Bash: Run the tests"');
 });
 
-test('chat feed: a subagent\'s tool call is not the turn\'s', () => {
-  const f = createChatFeed();
-  f.handle(START);
-  f.handle(ev('UserPromptSubmit', { prompt: 'go' }));
-  assert.strictEqual(f.handle(ev('PreToolUse', { tool_name: 'Read', tool_input: { file_path: 'x.js' }, agent_id: 'a1', agent_type: 'Explore' })), false);
-  assert.strictEqual(f.snapshot().doing, null);
+test('R5 / Dexter 3: a failed call ends too', () => {
+  const f = turn();
+  f.handle(pre('Bash', { description: 'Build' }, 't1'));
+  f.handle(post('Bash', 't1', 'PostToolUseFailure'));
+  assert.strictEqual(f.doing(), null);
 });
 
-test('chat feed: outside a turn a tool call is nothing; the turn\'s end clears `doing`', () => {
-  const f = createChatFeed();
-  f.handle(START);
-  assert.strictEqual(f.handle(ev('PreToolUse', { tool_name: 'Bash', tool_input: { description: 'x' } })), false);
-  assert.strictEqual(f.snapshot().doing, null);
-  for (const end of [ev('Stop', { last_assistant_message: 'done' }), ev('Notification', { notification_type: 'idle_prompt' }), ev('StopFailure'), ev('SessionEnd', { session_id: 's1' })]) {
-    const g = createChatFeed();
-    g.handle(START);
-    g.handle(ev('UserPromptSubmit', { prompt: 'go' }));
-    g.handle(ev('PreToolUse', { tool_name: 'Bash', tool_input: { description: 'Run it' } }));
-    assert.strictEqual(g.snapshot().doing, 'Bash: Run it');
+test('R5 / Dexter 1: a hooked tool that ends is not left standing for an unhooked one, and an unhooked one is never named', () => {
+  const f = turn();
+  f.handle(pre('Read', { file_path: 'C:/x/app/a.js' }));          // hooked (occupancy), but not shown
+  assert.strictEqual(f.doing(), null);
+  f.handle(pre('Bash', { description: 'Quick check' }, 'b1'));
+  f.handle(post('Bash', 'b1'));
+  // ...then PowerShell runs for three minutes: no hook reaches the host, and the line names nothing
+  assert.strictEqual(f.doing(), null);
+});
+
+test('two calls at once: the newer is named; when it ends the older one still running is', () => {
+  const f = turn();
+  f.handle(pre('Agent', { description: 'Explore the repo' }, 'a1'));
+  f.handle(pre('Bash', { description: 'Run the tests' }, 'b1'));
+  assert.strictEqual(f.doing(), 'Bash: Run the tests');
+  f.handle(post('Bash', 'b1'));
+  assert.strictEqual(f.doing(), 'Agent: Explore the repo');
+  f.handle(post('Agent', 'a1'));
+  assert.strictEqual(f.doing(), null);
+});
+
+test('a call heard twice (two hook entries) ends with its one Post; with no ids the newest of that tool ends', () => {
+  const f = turn();
+  f.handle(pre('Agent', { description: 'x' }, 'a1'));
+  f.handle(pre('Agent', { description: 'x' }, 'a1'));
+  f.handle(post('Agent', 'a1'));
+  assert.strictEqual(f.doing(), null);
+  const g = turn();
+  g.handle(pre('Bash', { description: 'one' }));
+  g.handle(pre('Bash', { description: 'one' }));
+  g.handle(pre('Agent', { description: 'two' }));
+  g.handle(post('Bash'));
+  assert.strictEqual(g.doing(), 'Agent: two');
+  g.handle(post('Agent'));
+  assert.strictEqual(g.doing(), null);
+});
+
+test('a subagent\'s tool call is not the turn\'s; outside a turn a tool call is nothing', () => {
+  const f = turn();
+  f.handle(ev('PreToolUse', { tool_name: 'Bash', tool_input: { description: 'x' }, agent_id: 'a1', agent_type: 'Explore' }));
+  assert.strictEqual(f.doing(), null);
+  const g = createChatFeed();
+  g.handle(START);
+  g.handle(pre('Bash', { description: 'x' }));
+  assert.strictEqual(g.doing(), null);
+});
+
+test('the turn\'s end and a new prompt clear the task; a dialog in the middle does not (Miguel L1)', () => {
+  for (const end of [ev('Stop', { last_assistant_message: 'done' }), ev('Notification', { notification_type: 'idle_prompt' }), ev('StopFailure'),
+    ev('SessionEnd', { session_id: 's1' }), ev('UserPromptSubmit', { prompt: 'two' })]) {
+    const g = turn();
+    g.handle(pre('Bash', { description: 'Run it' }));
     g.handle(end);
-    assert.strictEqual(g.snapshot().doing, null, end.event);
+    assert.strictEqual(g.doing(), null, end.event);
   }
-  const h = createChatFeed();
-  h.handle(START);
-  h.handle(ev('UserPromptSubmit', { prompt: 'one' }));
-  h.handle(ev('PreToolUse', { tool_name: 'Glob', tool_input: { pattern: '*.js' } }));
-  h.handle(ev('UserPromptSubmit', { prompt: 'two' }));
-  assert.strictEqual(h.snapshot().doing, null, 'a new prompt starts with no task');
+  const h = turn();
+  h.handle(pre('Bash', { description: 'Run it' }));
+  h.handle(ev('Notification', { notification_type: 'permission_prompt', message: 'Claude needs your permission to use Bash' }));
+  assert.strictEqual(h.doing(), 'Bash: Run it', 'a permission prompt is not the end of the call');
+});
+
+test('Miguel I1: a task change is a small chat-doing frame with no messages; a conversation change is the whole chat', () => {
+  const f = createChatFeed();
+  assert.strictEqual(f.note(START), null);
+  const prompt = f.note(ev('UserPromptSubmit', { prompt: 'go' }));
+  assert.strictEqual(prompt.type, 'chat');
+  assert.strictEqual(prompt.chat.messages.length, 1);
+  const started = f.note(pre('Bash', { description: 'Run it' }, 't1'));
+  assert.deepStrictEqual(started, { type: 'chat-doing', doing: 'Bash: Run it' });
+  assert.strictEqual(f.note(pre('Read', { file_path: 'a.js' })), null, 'a tool that is not shown sends nothing');
+  assert.deepStrictEqual(f.note(post('Bash', 't1')), { type: 'chat-doing', doing: null });
+  assert.strictEqual(f.note(post('Bash', 't1')), null, 'nothing changed: nothing sent');
+  const stop = f.note(ev('Stop', { last_assistant_message: 'done' }));
+  assert.strictEqual(stop.type, 'chat');
+  assert.strictEqual(stop.chat.doing, null);
+});
+
+test('the snapshot (hello) carries the task too', () => {
+  const f = turn();
+  f.handle(pre('Bash', { description: 'Run it' }));
+  assert.strictEqual(f.snapshot().doing, 'Bash: Run it');
 });

@@ -8180,6 +8180,12 @@ function handleControl(msg) {
     chatApply(msg.chat);
     return;
   }
+  if (msg.type === 'chat-doing') {
+    // PR #295 Miguel I1: only the working line's task changed (a tool started or ended); the conversation is not re-sent
+    chatData = { ...chatData, doing: typeof msg.doing === 'string' ? msg.doing : null };
+    chatRefreshView();
+    return;
+  }
   if (msg.type === 'map') {
     mapOnMap(msg);
     return;
