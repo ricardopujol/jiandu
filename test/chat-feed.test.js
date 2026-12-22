@@ -43,7 +43,10 @@ test('handle answers whether the snapshot changed', () => {
   const f = createChatFeed();
   assert.strictEqual(f.handle(START), false);
   assert.strictEqual(f.handle(ev('UserPromptSubmit', { prompt: 'hi' })), true);
-  assert.strictEqual(f.handle(ev('PreToolUse', { tool_name: 'Bash', tool_input: { command: 'ls' } })), false);
+  // #206: a tool call changes the working line's task (`doing`), never the messages; the same task again changes nothing
+  assert.strictEqual(f.handle(ev('PreToolUse', { tool_name: 'Bash', tool_input: { command: 'ls' } })), true);
+  assert.strictEqual(f.handle(ev('PreToolUse', { tool_name: 'Bash', tool_input: { command: 'pwd' } })), false);
+  assert.strictEqual(f.snapshot().messages.length, 1);
   assert.strictEqual(f.handle(ev('Stop', { last_assistant_message: 'yo' })), true);
 });
 

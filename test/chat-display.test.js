@@ -63,6 +63,18 @@ test('"Claude is working" shows only in the chat view, only while a turn is open
   assert.strictEqual(els.working.hidden, true);
 });
 
+test('#206: the working line names the task, picked by workingLine, as text', () => {
+  const { view, els } = setup();
+  view.update({ messages: [], working: true, doing: 'Read: <b>x</b>.js', program: null, view: show });
+  assert.strictEqual(els.working.textContent, 'Claude is working · Read: <b>x</b>.js');
+  assert.strictEqual(els.working.children.length, 0, 'the task is text, never markup');
+  assert.strictEqual(els.working.title, els.working.textContent, 'the tooltip holds what the ellipsis cuts');
+  view.update({ messages: [], working: true, doing: 'Read: x.js', program: { state: 'working', msg: 'Compiling' }, view: show });
+  assert.strictEqual(els.working.textContent, 'Claude is working · Compiling');
+  view.update({ messages: [], working: true, view: show });
+  assert.strictEqual(els.working.textContent, 'Claude is working…');
+});
+
 test('an empty chat says what it will hold', () => {
   const { view, els } = setup();
   view.update({ messages: [], working: false, view: show });

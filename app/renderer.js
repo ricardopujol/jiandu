@@ -8806,7 +8806,7 @@ async function pasteFromClipboard() {
 // The type box writes to the pty exactly like typing: the same frames and the same occupancy confirm (userInput).
 const chatStore = (() => { try { return { read: (k) => localStorage.getItem(k), write: (k, v) => localStorage.setItem(k, v) }; } catch { return null; } })();
 let chatWanted = chatViewState.readWanted(chatStore, CWD);
-let chatData = { messages: [], working: false };
+let chatData = { messages: [], working: false, doing: null };
 let chatShown = false;
 const chatBtn = document.getElementById('chat-btn');
 const chatUi = chatDisplay.create({
@@ -8868,7 +8868,7 @@ function chatPaint() {
   chatBtn.hidden = shell;
   chatBtn.setAttribute('aria-pressed', String(chatWanted));
   document.body.classList.toggle('chat-on', chatShown);
-  chatUi.update({ messages: chatData.messages, working: chatData.working, view });
+  chatUi.update({ messages: chatData.messages, working: chatData.working, doing: chatData.doing, program: programRoot, view });   // #206: the task on the working line
   if (chatShown && !was) chatUi.focusInput();
   else if (!chatShown && was) term.focus();          // the CLI needs you, or the chat was switched off: the keyboard goes to the terminal
 }
@@ -8881,7 +8881,8 @@ function chatToggle() {
 
 function chatApply(chat) {
   const ok = chat && typeof chat === 'object' && Array.isArray(chat.messages);
-  chatData = ok ? { messages: chat.messages, working: chat.working === true } : { messages: [], working: false };
+  chatData = ok ? { messages: chat.messages, working: chat.working === true, doing: typeof chat.doing === 'string' ? chat.doing : null }
+    : { messages: [], working: false, doing: null };
   chatRefreshView();
 }
 

@@ -7,7 +7,8 @@
  *   create({ doc, els, copy, openLink, send, later }) -> { update(state), focusInput(), submit(), keepBottom(change) }
  *
  * `els` are the elements app/renderer.html already holds: { root, log, working, flip, form, input }.
- * `update({ messages, working, view: { show, note } })` repaints; `copy(text)` goes through the clipboard bridge,
+ * `update({ messages, working, doing, program, view: { show, note } })` repaints (`doing` and `program` pick the working line's task,
+ * workingLine below); `copy(text)` goes through the clipboard bridge,
  * `openLink(href)` opens a link in the person's browser, `send(text)` types the message into the CLI (the caller
  * puts it on the pty exactly like typing) and answers { ok }.
  *
@@ -24,6 +25,17 @@
 const markdown = () => (typeof module !== 'undefined' && module.exports ? require('./chat-blocks') : root.chatBlocks);
 const COPIED_MS = 1500;
 const STICK_PX = 40;           // within this of the bottom, new messages keep the view at the bottom
+const WORKING_PLAIN = 'Claude is working…';
+
+// #206: the "Claude is working" line's text. The task is, in order: the CLI's own status (OSC 7501, app/program-status-display.js clean())
+// when it is `working` and says something; else the last tool call's short form (host/chat-feed.js toolShortForm); else the plain line.
+// Never a guess: a value that is not a non-blank string is absent, so "undefined" or "null" can never reach the screen.
+const oneLine = (s) => (typeof s === 'string' ? s.replace(/\s+/g, ' ').trim() : '');
+function workingLine({ program, doing } = {}) {
+  const said = program && typeof program === 'object' && program.state === 'working' ? oneLine(program.msg) : '';
+  const task = said || oneLine(doing);
+  return task ? `Claude is working · ${task}` : WORKING_PLAIN;
+}
 
 function create({ doc, els, copy, openLink, send, later = (fn, ms) => setTimeout(fn, ms) }) {
   const md = markdown();
@@ -161,6 +173,10 @@ function create({ doc, els, copy, openLink, send, later = (fn, ms) => setTimeout
     els.flip.hidden = !view.note;
     els.flip.textContent = view.note || '';
     els.working.hidden = !(view.show === 'chat' && state && state.working === true);
+    if (!els.working.hidden) {
+      const line = workingLine({ program: state.program, doing: state.doing });
+      if (els.working.textContent !== line) { els.working.textContent = line; els.working.title = line; }   // the title holds what the ellipsis cuts
+    }
     const log = els.log;
     const sig = signature(messages);
     if (same(sig, shown)) {
@@ -221,7 +237,7 @@ function create({ doc, els, copy, openLink, send, later = (fn, ms) => setTimeout
   return { update, submit, keepBottom, focusInput: () => els.input.focus() };
 }
 
-const api = { create, COPIED_MS };
+const api = { create, workingLine, COPIED_MS, WORKING_PLAIN };
 if (typeof module !== 'undefined' && module.exports) module.exports = api;
 else root.chatDisplay = api;
 

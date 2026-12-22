@@ -8,7 +8,9 @@
  * Built from the CLI's own hooks and from nothing else, the way host/prompt-keeper.js is:
  *   UserPromptSubmit.prompt         -> a "you" message
  *   Stop.last_assistant_message     -> a Claude message (the CLI's recommended source, over parsing the transcript)
- * A tool call, its result, a dialog and everything a subagent says never reach it: the chat is Ricardo <-> Claude.
+ * A tool call, its result, a dialog and everything a subagent says never become a message: the chat is Ricardo <-> Claude.
+ * The one thing a tool call gives is `doing` (#206): the main session's last tool call in this turn as a short form
+ * (toolShortForm: the tool and its target, never a command line), for the "Claude is working" line; null outside a turn.
  * A prompt that is another session's message (`<cross-session-message ...>`) is a one-line note and its content is
  * dropped. `working` is true from a prompt until the turn's Stop (or StopFailure / SessionEnd).
  *
@@ -28,13 +30,39 @@ const NOTE_TEXT = 'A message from another session arrived';
 const CUT_EARLIER = '[Part of this turn\'s earlier text was cut here. The whole of it is in the terminal.]';
 const closingPart = (parts) => parts[parts.length - 1];
 
+const DOING_MAX = 120;
+
 const isMain = (p) => !(typeof p.agent_id === 'string' && p.agent_id !== '');
+
+// #206: one line, at most DOING_MAX characters; anything that is not a non-blank string is absent (null), never "undefined".
+const oneLine = (s) => (typeof s === 'string' ? s.replace(/\s+/g, ' ').trim() : '');
+const baseName = (p) => oneLine(p).split(/[\\/]/).filter(Boolean).pop() || '';
+const TARGETS = [
+  [new Set(['Read', 'Edit', 'Write', 'MultiEdit']), (i) => baseName(i.file_path)],
+  [new Set(['NotebookEdit']), (i) => baseName(i.notebook_path)],
+  [new Set(['Grep', 'Glob']), (i) => oneLine(i.pattern)],
+  // A shell call's command can hold a secret: only the description the model wrote for it is shown.
+  [new Set(['Bash', 'PowerShell']), (i) => oneLine(i.description)],
+  [new Set(['Agent', 'Task']), (i) => oneLine(i.description) || oneLine(i.subagent_type)],
+];
+
+/** A tool call as "Tool: target", or "Tool" when it has no target this knows; null with no tool name. */
+function toolShortForm(name, input) {
+  const tool = oneLine(name);
+  if (tool === '') return null;
+  const i = input && typeof input === 'object' ? input : {};
+  const row = TARGETS.find(([names]) => names.has(tool));
+  const target = row ? row[1](i) : '';
+  const out = target ? `${tool}: ${target}` : tool;
+  return out.length <= DOING_MAX ? out : `${out.slice(0, DOING_MAX - 1).replace(/[\uD800-\uDBFF]$/, '')}…`;
+}
 const cut = (text) => (text.length <= TEXT_MAX ? { text, truncated: false }
   : { text: text.slice(0, TEXT_MAX).replace(/[\uD800-\uDBFF]$/, ''), truncated: true });
 
 function createChatFeed({ now = Date.now } = {}) {
   let messages = [];
   let working = false;
+  let doing = null;            // #206: the main session's last tool call this turn (toolShortForm), only ever set while `working`
   let seq = 0;
   let transcriptPath = null;
   let wantHistory = false;
@@ -53,6 +81,7 @@ function createChatFeed({ now = Date.now } = {}) {
     const changed = messages.length > 0 || working;
     messages = [];
     working = false;
+    doing = null;
     stopReply = null;
     return changed;
   }
@@ -73,9 +102,19 @@ function createChatFeed({ now = Date.now } = {}) {
       return reset();
     }
     if (!isMain(p)) return false;
+    // A turn's end clears its task too; `doing` is only set while working, so these changes always come with `working` falling.
+    if (event === 'Stop' || event === 'StopFailure' || event === 'SessionEnd' || (event === 'Notification' && p.notification_type === 'idle_prompt')) doing = null;
     switch (event) {
+      case 'PreToolUse': {
+        if (!working) return false;
+        const next = toolShortForm(p.tool_name, p.tool_input);
+        if (next === null || next === doing) return false;
+        doing = next;
+        return true;
+      }
       case 'UserPromptSubmit': {
         working = true;
+        doing = null;
         if (typeof p.prompt !== 'string' || p.prompt.trim() === '') return true;
         if (CROSS_SESSION.test(p.prompt)) push('note', NOTE_TEXT);
         else if (HARNESS_PROMPT.test(p.prompt)) return true;     // a background task's or a teammate's notice starts a turn but isn't the person's words
@@ -187,10 +226,10 @@ function createChatFeed({ now = Date.now } = {}) {
     expandReply,
     lastReplyId: () => stopReply,
     transcriptPath: () => transcriptPath,
-    snapshot: () => ({ messages: messages.map(m => ({ ...m })), working }),
+    snapshot: () => ({ messages: messages.map(m => ({ ...m })), working, doing }),
     pendingHistory: () => (wantHistory ? transcriptPath : null),
     seedHistory,
   };
 }
 
-module.exports = { createChatFeed, TEXT_MAX, MESSAGE_CAP };
+module.exports = { createChatFeed, toolShortForm, TEXT_MAX, MESSAGE_CAP, DOING_MAX };
