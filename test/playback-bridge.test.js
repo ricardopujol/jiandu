@@ -187,3 +187,21 @@ test('a missing power monitor still registers the window events', () => {
   assert.strictEqual(sent.length, 1);
   assert.strictEqual(sent[0].onBattery, null);
 });
+
+// --- Miguel G4: the single-window form carries the pause too, and its recheck pushes a change ----------------------------------
+
+test('G4: the single-window form answers and pushes videosPaused; its recheck() pushes a changed pause once', () => {
+  const ipc = fakeIpc();
+  let paused = true;
+  const sent = [];
+  const reg = registerPlaybackHandlers({
+    ipcMain: ipc, win: fakeWin(), powerMonitor: fakePower(), isSender: () => true, send: (ch, v) => sent.push([ch, v]),
+    videosPaused: () => paused,
+  });
+  assert.strictEqual(ipc.handlers[GET_CHANNEL]({ sender: 'mine' }).videosPaused, true);
+  paused = false;
+  reg.recheck();
+  assert.deepStrictEqual(sent, [[PUSH_CHANNEL, { minimised: false, hidden: false, onBattery: false, videosPaused: false }]]);
+  reg.recheck();
+  assert.strictEqual(sent.length, 1, 'nothing changed: no second push');
+});

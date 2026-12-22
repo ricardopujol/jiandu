@@ -54,13 +54,15 @@ const same = (a, b) => !!a && !!b && a.minimised === b.minimised && a.hidden ===
  */
 function registerPlaybackHandlers({ ipcMain, win, powerMonitor, isSender, send, winOf, videosPaused }) {
   if (typeof winOf === 'function') return registerPlaybackForWindows({ ipcMain, powerMonitor, isSender, winOf, videosPaused });
-  let last = readPlayback({ win, powerMonitor });
+  // the pause (#213) rides on this form too (Miguel G4): a single-window wiring must not hold a paused window's videos playing
+  const read = () => readPlayback({ win, powerMonitor, videosPaused });
+  let last = read();
   const fromWindow = (e) => !!e && typeof isSender === 'function' && isSender(e.sender) === true;
 
-  ipcMain.handle(GET_CHANNEL, (e) => (fromWindow(e) ? readPlayback({ win, powerMonitor }) : null));
+  ipcMain.handle(GET_CHANNEL, (e) => (fromWindow(e) ? read() : null));
 
   const changed = () => {
-    const now = readPlayback({ win, powerMonitor });
+    const now = read();
     if (same(now, last)) return;
     last = now;
     try { send(PUSH_CHANNEL, now); } catch { /* the window is going away */ }
@@ -71,6 +73,7 @@ function registerPlaybackHandlers({ ipcMain, win, powerMonitor, isSender, send, 
   if (powerMonitor && typeof powerMonitor.on === 'function') {
     for (const ev of ['on-battery', 'on-ac']) powerMonitor.on(ev, changed);
   }
+  return { recheck: changed };
 }
 
 /**
