@@ -379,6 +379,9 @@ async function main() {
   check('7: L (a light look, #ffffff with #767676 text) is open', !!l.root, JSON.stringify(l));
   if (l.root) {
     await waitFor(async () => { const s = await leanOf(app, l.root); return s && s.bg.hasBg ? s : null; }, 30000, 300);
+    // the shot must show the text it measures: wait for cmd.exe's prompt in the terminal
+    const prompt = await waitFor(async () => { const r = await command(app, { cmd: 'view', action: 'gitScreen', args: {}, window: l.root }); return r && r.ok && />\s*$/m.test(String(r.text)) ? r : null; }, 30000, 300);
+    check('7: L\'s terminal shows its prompt (text to read)', !!prompt);
     await command(app, { cmd: 'strip-lean', button: 'lean-btn', window: l.root });
     const ll = await waitFor(async () => { const s = await leanOf(app, l.root); return s && s.leanOn && s.bg.shownImage === 'none' ? s : null; }, 15000, 300);
     const lin = (c) => { const v = c / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
