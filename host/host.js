@@ -710,7 +710,12 @@ const runOfAgent = (agentId) => { const i = mood.invocations().find(x => x.agent
 // One `mood` frame per agent per turn of the event loop, however many of its files moved (PR #294 Miguel 3).
 const fileRedraw = new Set();
 let fileFlush = null;
+// The handler below is synchronous and gives the event to the mood machine further down: the tracker reads the event in a
+// microtask, once the handler returned, so the machine has bound (or ended) the run first, and before the next event is read.
 function noteAgentFile(ev) {
+  queueMicrotask(() => noteAgentFileNow(ev));
+}
+function noteAgentFileNow(ev) {
   const agent = agentFiles.note(ev, runOfAgent);
   if (agent === null) return;
   fileRedraw.add(agent);
@@ -1651,6 +1656,7 @@ if (helperExists) {
     if (process.env.CLAUDE_CUSTOM_HOOK_DEBUG && isOccupancyOnly(ev)) console.log('[hook:full] ' + JSON.stringify(withoutFileText(ev.payload)));
     occupancy.handle(ev);
     changesNotifier.handle(ev);
+    noteAgentFile(ev);       // BACKLOG #200: read once this handler is done, so the mood machine has seen the event (noteAgentFile)
     mapFeed.note(ev);        // the Map panel's event rates (BACKLOG #120): counted for every event, before any early return below
     // The terminal bar (#49 + #52) sees every event too: the main session's own Read keeps a night awake.
     if (promptKeeper.handle(ev)) broadcastControl({ type: 'prompt', prompt: promptKeeper.snapshot() });
@@ -1668,8 +1674,7 @@ if (helperExists) {
     // BACKLOG #55). They open no run and touch no panel; a Read is never a process.
     // The Post of the edit tools exists only so the Changes panel can look after the edit landed: it ends here.
     if (isChangesOnly(ev)) return;
-    // BACKLOG #200: after the machine, so the run is bound (noteAgentFile).
-    if (isOccupancyOnly(ev)) { mood.handle(ev); noteAgentFile(ev); return; }
+    if (isOccupancyOnly(ev)) { mood.handle(ev); return; }
     // A ScheduleWakeup is the night's and nobody else's: the mood engine would read it as work, and the Running
     // panel would show it as a process.
     if (isBedtimeOnly(ev)) return;
@@ -1763,7 +1768,6 @@ if (helperExists) {
     attention.handle(ev);
     bubbleActivity.note(ev);
     mood.handle(ev);
-    noteAgentFile(ev);
     // A backstop ending a call means that call's own close never arrived --
     // logged, because a lost event nobody can see is how PostToolUseFailure
     // went unhooked.
