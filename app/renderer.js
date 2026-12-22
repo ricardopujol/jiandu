@@ -4629,12 +4629,49 @@ agentsEl.addEventListener('click', (e) => {
   const act = rosterActionFromClick(e.target);
   if (act) { sendRosterAction(act.action, act.agent); return; }
   if (beltClick(e.target)) return;
-  // A click anywhere on a card EXCEPT its face or a control inside it opens
-  // the log: the face is the portrait drop/upload target. Which agent the
+  // BACKLOG #101: the open card's "Open log" link opens the log.
+  const logOf = window.agentGlance.logClickAgent(e.target);
+  if (logOf) { openAgentLog(logOf); return; }
+  // A click anywhere on a card EXCEPT its face or a control inside it is a
+  // card click: the face is the portrait drop/upload target. Which agent the
   // click is for is decided in the display module, where it is tested.
+  // #101: a live card opens IN PLACE (a second click closes it); an Inactive card or the explainer opens its log as before.
   const agent = window.agentLogDisplay.cardClickAgent(e.target);
-  if (agent) openAgentLog(agent);
+  const does = agent ? window.agentGlance.clickAction({ agent, ...window.agentGlance.clickedCard(e.target) }, openCardKey) : null;
+  if (does && does.log) openAgentLog(does.log);
+  else if (does) setOpenCard(does.open);
 });
+
+// BACKLOG #101: which card is open in place (app/agent-glance-display.js cardKey), or null. One at a time; a roster repaint keeps it.
+let openCardKey = null;
+function setOpenCard(key) {
+  openCardKey = key;
+  renderRoster();
+}
+// Esc closes it, but never an Esc typed in the terminal (the CLI's interrupt) or a text field, or one a control already took.
+document.addEventListener('keydown', (e) => {
+  const t = e.target;
+  const inTerminal = !!(t && t.closest && t.closest('#term'));
+  const editable = !!(t && (t.isContentEditable || (t.closest && t.closest('input, textarea, select'))));
+  if (!window.agentGlance.escCloses(openCardKey, { key: e.key, inTerminal, editable, handled: e.defaultPrevented })) return;
+  setOpenCard(null);
+});
+
+// BACKLOG #104: the working agents' faces over the terminal, top right, in normal mode too (lean has its own in the tab strip, and
+// the CSS hides this one while lean). Built here, not in renderer.html; painted from the same roster frames: no polling.
+const glanceEl = document.createElement('div');
+glanceEl.id = 'agents-glance';
+glanceEl.hidden = true;
+glanceEl.setAttribute('aria-label', 'Agents working now');
+document.getElementById('termwrap').appendChild(glanceEl);
+let glanceKey = '';
+function paintGlance() {
+  const glance = window.agentGlance.glanceFaces([...roster.values()], { wordsOf: window.agentStateDisplay.stateWords });
+  const key = JSON.stringify([glance, agentImagesEnabled]);
+  if (key === glanceKey) return;      // unchanged: the still portraits are not re-decoded
+  glanceKey = key;
+  window.agentGlance.paintGlance(document, glanceEl, glance, { images: agentImagesEnabled, lean: leanDisplay, portraitMedia });
+}
 
 // The search's "show hidden" (#76): reveal the hidden agents the query matched. Its own listener, so the card click
 // handler above stays the one that opens a log.
@@ -4649,6 +4686,7 @@ document.getElementById('roster-show-hidden').addEventListener('click', () => {
 
 function renderRoster() {
   mapRefresh();       // the Map reads the same roster (a no-op unless it is on screen and not lean)
+  paintGlance();      // BACKLOG #104: the faces over the terminal (hidden by CSS while lean)
   // Lean mode keeps only a strip of the working agents' still portraits; the panel is not drawn (nor its videos churned).
   if (leanOn) { paintLeanFaces(); return; }
   const showBtnEl = document.getElementById('roster-show-hidden');
@@ -4752,9 +4790,12 @@ function activeCardHtml(r, counts) {
   const look = window.agentStateDisplay.describeState(r.state, r.detail);
   // BACKLOG #162: a stressed card says why on hover, the card itself and the words under the name (their own titles win elsewhere).
   const cause = window.agentStateDisplay.causeTitle(r.state, r.cause);
+  // BACKLOG #101: the card a click opened, in place (app/agent-glance-display.js); #200: the file it works on, under its state.
+  const open = openCardKey !== null && openCardKey === window.agentGlance.cardKey(r.agent, r.instance);
   return `<div class="agent" data-state="${escapeHtml(r.state)}" data-detail="${escapeHtml(look.detail)}" data-agent="${escapeHtml(r.agent)}"` +
     (r.instance ? ` data-instance="${escapeHtml(r.instance)}"` : '') +
     (cause ? ` title="${escapeHtml(cause)}"` : '') +
+    (open ? ' data-open="true"' : '') +
     (hiddenAgentNames.includes(r.agent) ? ' data-hidden="true"' : '') + `>` +
     hideButtonHtml(r) +
     window.medalsDisplay.cardButtonHtml(r.agent) +
@@ -4764,12 +4805,14 @@ function activeCardHtml(r, counts) {
     agentFnHtml(entry) +
     `<div class="state"${cause ? ` title="${escapeHtml(cause)}"` : ''}>${escapeHtml(look.words)}${window.medalsDisplay.chipHtml(window.medalsDisplay.countOf(medalList, r.agent))}</div>` +
     window.agentStateDisplay.waitNoteHtml(r.detail, r.wait, Date.now()) +
+    window.agentGlance.cardFileHtml(r.file, escapeHtml) +
     agentPauseHtml(r, counts) +
     agentModelHtml(r.agent) +
     occupancyWhereHtml(r.agent) +
     careerHtml(r.agent) +
     beltHtml(r.agent) +
     `</div>` +
+    (open ? window.agentGlance.openCardHtml(r, { wordsOf: window.agentStateDisplay.stateWords, esc: escapeHtml }) : '') +
   `</div>`;
 }
 

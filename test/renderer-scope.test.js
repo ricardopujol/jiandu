@@ -106,6 +106,8 @@ const ALLOWED_GLOBALS = new Set([
   'instanceCounts', 'modelLine', 'modelEntry',
   // app/agent-state-display.js (BACKLOG #55): ONE name leaves its IIFE.
   'agentStateDisplay',
+  // app/agent-glance-display.js (BACKLOG #104, #101, #200): the faces over the terminal, the card that opens. ONE name leaves its IIFE.
+  'agentGlance',
   // app/roster-morph.js (BACKLOG #184): a changed card patched in place. ONE name leaves its IIFE.
   'rosterMorph',
   // app/peer-cue.js (BACKLOG #156): the held-message cue. ONE name leaves its IIFE.

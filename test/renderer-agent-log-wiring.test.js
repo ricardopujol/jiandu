@@ -22,18 +22,43 @@ function handlerBody(after) {
   return src.slice(i, src.indexOf('\n});', i));
 }
 
-test('the card click handler opens a log ONLY for the agent cardClickAgent names', () => {
+test('the card click handler acts ONLY on what cardClickAgent and the glance module say', () => {
   // The face / button / data-no-card-click decisions live in the display module
   // and are tested behaviourally in agent-log-display.test.js; what only this
   // file can pin is that the handler asks it, with the click's target, and
-  // opens nothing on its own.
+  // opens nothing on its own. BACKLOG #101: a live card now opens IN PLACE
+  // (app/agent-glance-display.js clickAction); the log opens from the open card's
+  // link (logClickAgent), and an Inactive card or the explainer opens it as before.
   const body = handlerBody("agentsEl.addEventListener('click'");
   const ask = body.indexOf('cardClickAgent(e.target)');
-  const open = body.indexOf('openAgentLog(');
   assert.ok(ask !== -1, 'the handler must ask cardClickAgent about the click target');
-  assert.ok(open > ask, 'and open only after asking');
-  assert.ok(/if \(agent\) openAgentLog\(agent\)/.test(body), 'opening is conditional on its answer');
+  assert.match(body, /const logOf = window\.agentGlance\.logClickAgent\(e\.target\);\s*if \(logOf\) \{ openAgentLog\(logOf\); return; \}/);
+  assert.match(body, /const does = agent \? window\.agentGlance\.clickAction\(\{ agent, \.\.\.window\.agentGlance\.clickedCard\(e\.target\) \}, openCardKey\) : null;/,
+    'a card click does what clickAction says, and nothing when cardClickAgent named no agent');
+  assert.match(body, /if \(does && does\.log\) openAgentLog\(does\.log\);\s*else if \(does\) setOpenCard\(does\.open\);/);
+  assert.strictEqual((body.match(/openAgentLog\(/g) || []).length, 2, 'the log opens from these two answers only');
   assert.ok(!body.includes('dataset.agent'), 'the handler must not decide for itself');
+});
+
+test('BACKLOG #101: Esc closes the open card through escCloses, never from the terminal', () => {
+  assert.match(src, /if \(!window\.agentGlance\.escCloses\(openCardKey, \{ key: e\.key, inTerminal, editable, handled: e\.defaultPrevented \}\)\) return;\s*setOpenCard\(null\);/);
+  assert.match(src, /const inTerminal = !!\(t && t\.closest && t\.closest\('#term'\)\);/);
+});
+
+test('BACKLOG #101 / #200: the live card draws its file line and, when open, the open block', () => {
+  assert.match(src, /window\.agentGlance\.cardFileHtml\(r\.file, escapeHtml\)/);
+  assert.match(src, /\(open \? window\.agentGlance\.openCardHtml\(r, \{ wordsOf: window\.agentStateDisplay\.stateWords, esc: escapeHtml \}\) : ''\)/);
+  assert.match(src, /\(open \? ' data-open="true"' : ''\)/);
+});
+
+test('BACKLOG #104: every roster paint paints the faces over the terminal, lean or not', () => {
+  assert.match(src, /function renderRoster\(\) \{\s*mapRefresh\(\);[^\n]*\n\s*paintGlance\(\);/);
+  assert.ok(html.includes('<script src="./agent-glance-display.js"></script>'));
+  assert.ok(html.indexOf('<script src="./lean-display.js"></script>') < html.indexOf('<script src="./agent-glance-display.js"></script>'));
+  assert.ok(html.includes('<link rel="stylesheet" href="agents-glance.css" />'));
+  const css = fs.readFileSync(path.join(APP, 'agents-glance.css'), 'utf8');
+  assert.match(css, /body\.lean #agents-glance/, 'lean has its own strip: this one hides');
+  assert.match(css, /#agents-glance\[hidden\]/, 'nobody working: gone');
 });
 
 test('the close control and the incoming frames are wired', () => {
