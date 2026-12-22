@@ -5722,6 +5722,7 @@ function flourish(milestone) {
 // same veil; anything else is the CSS background image it always was.
 let bgVideoEl = null;       // the <video> in #bg, or null
 let bgImageUrl = null;      // the image shown as #bg's CSS background (or stilled while paused), or null
+let bgImageAnimated = null; // V7: the host's reading of that picture's content: true moves, false still, null not known
 let bgStillEl = null;       // #213 V4, while paused: the <canvas> holding an animated picture's first frame, or null
 let bgImageHeld = false;    // the image layer is currently showing its captured still
 let bgStillToken = 0;       // a newer background paint cancels an older still's late load
@@ -5758,7 +5759,7 @@ function syncBackgroundPlayback() {
 let movingReported = null;
 function reportMoving() {
   if (!window.harness || !window.harness.playback || typeof window.harness.playback.report !== 'function') return;
-  const moving = bgMedia.movesNow({ lean: leanOn, video: !!bgVideoEl, imageAnimates: !!bgImageUrl && leanDisplay.mayAnimate(bgImageUrl) });
+  const moving = bgMedia.movesNow({ lean: leanOn, video: !!bgVideoEl, imageAnimates: bgImageUrl ? bgImageAnimated : false });
   if (moving === movingReported) return;
   movingReported = moving;
   window.harness.playback.report(moving);
@@ -5877,7 +5878,7 @@ function applyPlainColour() {
   }
 }
 
-function applyBackground(filePath, { custom = false, version = '', kind = 'image' } = {}) {
+function applyBackground(filePath, { custom = false, version = '', kind = 'image', animated = null } = {}) {
   if (!filePath) return;
   const url = bgMedia.fileUrl(filePath, version);
   const media = bgMedia.mediaFor({ kind, url });
@@ -5886,6 +5887,7 @@ function applyBackground(filePath, { custom = false, version = '', kind = 'image
   if (!media) return;
   if (media.tag === 'video' && url === failedBgUrl) return;     // already known not to play
   failedBgUrl = null;
+  bgImageAnimated = media.tag === 'video' ? null : animated;
   if (media.tag === 'video') {
     paintBackgroundImage(null);
     showBackgroundVideo(media.attrs.src);
@@ -5919,19 +5921,20 @@ function clearBackgroundStill() {
   bgStillToken += 1;
   if (bgStillEl) { bgStillEl.remove(); bgStillEl = null; }
 }
-const imageHeldNow = (url) => bgMedia.holdsImage(backgroundPlaybackState(), leanDisplay.mayAnimate(url));
+// V7: held when it moves or is not known (the safe side); a picture the host read as still is never replaced
+const imageHeldNow = () => bgMedia.holdsImage(backgroundPlaybackState(), bgImageAnimated !== false);
 function paintBackgroundImage(url) {
   const bgEl = document.getElementById('bg');
   clearBackgroundStill();
   bgImageUrl = url;
   reportMoving();
-  bgImageHeld = !!url && imageHeldNow(url);
+  bgImageHeld = !!url && imageHeldNow();
   if (!bgImageHeld) { bgEl.style.backgroundImage = url ? `url("${url}")` : ''; return; }
   bgEl.style.backgroundImage = '';
   const token = bgStillToken;
   const img = new Image();
   img.onload = () => {
-    if (token !== bgStillToken || !imageHeldNow(url)) return;
+    if (token !== bgStillToken || !imageHeldNow()) return;
     const c = document.createElement('canvas');
     c.className = 'bg-still';
     // a viewBox-only SVG (the generated art) reports 0: size from the window and draw into that box, so cover fills it
@@ -5946,7 +5949,7 @@ function paintBackgroundImage(url) {
 }
 // The pause or lean changed: the image layer is decided again (a held still goes back to the moving picture, and the other way).
 function syncBackgroundImage() {
-  if (bgImageUrl && imageHeldNow(bgImageUrl) !== bgImageHeld) paintBackgroundImage(bgImageUrl);
+  if (bgImageUrl && imageHeldNow() !== bgImageHeld) paintBackgroundImage(bgImageUrl);
 }
 
 // --- lean mode (BACKLOG #62, documentation/DESIGN_LEAN_MODE.md) --------------------------------------------------
@@ -6991,7 +6994,7 @@ function applyStyleMessage(msg) {
     applyPlainColour();
   } else {
     setPlainColour(false);
-    applyBackground(msg.background, { custom: source === 'override', version: setAt, kind });
+    applyBackground(msg.background, { custom: source === 'override', version: setAt, kind, animated: bgMedia.imageMotionOf(msg.style || msg) });
   }
   if (typeof look.darkness === 'number') {
     document.documentElement.style.setProperty('--bg-darkness', String(look.darkness));

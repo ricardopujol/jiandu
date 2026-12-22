@@ -7,7 +7,8 @@
  *   SHOTS=<dir>   where the screenshots go (default: .harness\probe-video-pause\)
  *
  *   1  a --home launch; two project windows (P, Q) opened from the probe, each with a video background (verify/fixtures/tiny.webm,
- *      in its look): both videos PLAY; a third (G) with an animated GIF (made here by ffmpeg): its window's pixels MOVE
+ *      in its look): both videos PLAY; a third (G) with an animated GIF (made here by ffmpeg): its window's pixels MOVE; a fourth (S)
+ *      with a still PNG (V7: read from its content, it is not counted and the pause leaves it alone)
  *   2  Home's tab row: Projects by default; Machine shows the switch with Ricardo's words, hides the filter, and the count line says
  *      "3 windows have a moving background now." (V4, V6: the GIF moves too)
  *   3  a real click on the switch: in BOTH video windows the video stops (paused, frame zero, its file still loaded: the still frame
@@ -158,6 +159,24 @@ function makeGif() {
   return r.status === 0 ? file : null;
 }
 
+// V7: a real STILL PNG (64x36, one colour), made here: the count must not call it moving, and the pause must not replace it
+function makeStillPng() {
+  const zlib = require('zlib');
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
+    const body = Buffer.concat([Buffer.from(type, 'latin1'), data]);
+    const crc = Buffer.alloc(4); crc.writeUInt32BE(zlib.crc32(body) >>> 0);
+    return Buffer.concat([len, body, crc]);
+  };
+  const w = 64; const h = 36;
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 2;
+  const rows = Buffer.concat(Array.from({ length: h }, () => Buffer.concat([Buffer.from([0]), Buffer.alloc(w * 3, 0x60)])));
+  const file = path.join(tmp, 'still.png');
+  fs.writeFileSync(file, Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr),
+    chunk('IDAT', zlib.deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]));
+  return file;
+}
+
 // A container project with a background in its look (where its window and Home read it: <dev>\.claude-custom\look.json): the video
 // fixture, or `media` (a file to copy, its extension kept); `extra` joins the look (a light mode, a text colour)
 function makeProject(name, appColor, { media = null, extra = {} } = {}) {
@@ -253,11 +272,12 @@ async function main() {
   check('0: ffmpeg made the animated GIF (nothing downloaded)', !!gif);
   if (!gif) return app;
   const G = makeProject('guava', '#1a2a40', { media: gif });
+  const S = makeProject('sloe', '#20303a', { media: makeStillPng() });
   // V5: Dexter 2's light look, #ffffff with #767676 text, a picture behind it (has-bg: the terminal is translucent over #bg)
   const L = makeProject('lime', '#ffffff', { extra: { mode: 'light', textColor: '#767676' } });
   const now = Date.now();
   fs.writeFileSync(path.join(uiState, 'home-projects.json'), JSON.stringify({
-    version: 1, projects: [P, Q, R, G, L].map((p, i) => ({ root: p.container, lastOpened: now - (i + 1) * 1000 })), pins: [], removed: [],
+    version: 1, projects: [P, Q, R, G, L, S].map((p, i) => ({ root: p.container, lastOpened: now - (i + 1) * 1000 })), pins: [], removed: [],
   }));
 
   app = await launchHome();
@@ -280,6 +300,10 @@ async function main() {
   await sleep(1500);
   const gMoves = await motionOf(app, g.root);
   check('1: G\'s window MOVES (the control: this measure sees an animated GIF)', typeof gMoves === 'number' && gMoves > MOVES, String(gMoves));
+  const sw = await openOne(app, S);
+  check('1: S (a still PNG background) is open', !!sw.root, JSON.stringify(sw));
+  if (!sw.root) return app;
+  await waitFor(async () => { const s = await bgOf(app, sw.root); return s && /background\.png/.test(s.bgImage) ? s : null; }, 30000, 300);
 
   // 2
   const m0 = await machine(app);
@@ -289,7 +313,7 @@ async function main() {
   check('2: ...one switch with Ricardo\'s words, off and usable', !!m1 && !!m1.switch && m1.switch.label === 'Pause video backgrounds in every window' && m1.switch.checked === false && m1.switch.disabled === false,
     JSON.stringify(m1 && m1.switch));
   const m2 = await waitFor(async () => { const m = await machine(app); return m && m.count === '3 windows have a moving background now.' ? m : null; }, 20000, 400);
-  check('2: ...and the count line: "3 windows have a moving background now." (two videos and a GIF: V4, V6)', !!m2, JSON.stringify(await machine(app)));
+  check('2: ...and the count line: "3 windows have a moving background now." (two videos and a GIF; the still PNG is not counted: V4, V6, V7)', !!m2, JSON.stringify(await machine(app)));
 
   // 3
   const m3 = await machine(app, { toggle: true });
@@ -308,6 +332,9 @@ async function main() {
   await sleep(500);
   const gStill = await motionOf(app, g.root);
   check('3: V4: ...and G\'s window pixels do not change over 1 s', typeof gStill === 'number' && gStill < STILL, String(gStill));
+  const sPaused = await bgOf(app, sw.root);
+  check('3: V7: S\'s still PNG is not replaced while paused (its content says it does not move)', !!sPaused && sPaused.imageHeld === false && !sPaused.still && /background\.png/.test(sPaused.bgImage),
+    JSON.stringify(sPaused && { imageHeld: sPaused.imageHeld, still: sPaused.still, bgImage: sPaused.bgImage }));
   const gShot = await command(app, { cmd: 'screenshot', file: path.join(shots, 'window-gif-paused.png'), window: g.root });
   check('3: a PNG of the paused GIF window', !!gShot && gShot.ok !== false, JSON.stringify(gShot));
   const homeShot = await command(app, { cmd: 'homeShot', file: path.join(shots, 'home-machine-paused.png') });

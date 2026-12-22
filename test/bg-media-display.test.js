@@ -336,3 +336,21 @@ test('V6: movesNow: what a page reports to Home: a video or an animated picture 
   assert.strictEqual(movesNow({ video: 'yes' }), false);
   assert.strictEqual(movesNow(null), false);
 });
+
+// --- V7: the picture's motion comes from its content (host/image-motion.js); not known is null ---------------------------------
+
+test('V7: movesNow says null (not known) for a picture whose motion is not known, unless a video already moves or lean shows none', () => {
+  const { movesNow } = require('../app/bg-media-display');
+  assert.strictEqual(movesNow({ lean: false, video: false, imageAnimates: null }), null, 'the count line hides');
+  assert.strictEqual(movesNow({ lean: false, video: false, imageAnimates: undefined }), false, 'no picture at all: still');
+  assert.strictEqual(movesNow({ lean: false, video: true, imageAnimates: null }), true);
+  assert.strictEqual(movesNow({ lean: true, video: false, imageAnimates: null }), false);
+  assert.strictEqual(movesNow({ lean: false, video: false, imageAnimates: false }), false);
+});
+
+test('V7: imageMotionOf: the host\'s word, or null (an older host says nothing; not known)', () => {
+  const { imageMotionOf } = require('../app/bg-media-display');
+  assert.strictEqual(imageMotionOf({ animated: true }), true);
+  assert.strictEqual(imageMotionOf({ animated: false }), false);
+  for (const odd of [{ animated: 'yes' }, {}, null, { animated: 1 }]) assert.strictEqual(imageMotionOf(odd), null);
+});

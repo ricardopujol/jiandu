@@ -99,8 +99,13 @@ function registerPlaybackForWindows({ ipcMain, powerMonitor, isSender, winOf, vi
     for (const win of watched.keys()) {
       let said = false;
       let moving = false;
-      for (const r of reports.values()) if (r.win === win) { said = true; moving = moving || r.moving; }
-      if (!said) return null;
+      let unknown = false;
+      for (const r of reports.values()) {
+        if (r.win !== win) continue;
+        said = true;
+        if (r.moving === true) moving = true; else if (r.moving === null) unknown = true;
+      }
+      if (!said || (unknown && !moving)) return null;      // V7: a page that cannot tell whether its picture moves
       if (moving) n += 1;
     }
     return n;
@@ -114,7 +119,7 @@ function registerPlaybackForWindows({ ipcMain, powerMonitor, isSender, winOf, vi
   };
   if (typeof ipcMain.on === 'function') {
     ipcMain.on(REPORT_CHANNEL, (e, r) => {
-      if (!fromWindow(e) || !r || typeof r !== 'object' || typeof r.moving !== 'boolean') return;
+      if (!fromWindow(e) || !r || typeof r !== 'object' || !(typeof r.moving === 'boolean' || r.moving === null)) return;
       const sender = e.sender;
       const win = winOf(sender);
       if (!win) return;

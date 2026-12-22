@@ -39,10 +39,10 @@ test('Home\'s controller gets the pause and the windows\' own count as its machi
 test('V6 (Dexter 3, 4): each page reports what it shows; a change in the count is pushed to an open Home', () => {
   assert.match(MAIN, /registerPlaybackHandlers\(\{[\s\S]{0,300}?onMovingChange: \(\) => \{ if \(homeWindow\.isOpen\(\)\) homeController\.syncSoon\(\); \},/);
   const preload = fs.readFileSync(path.join(__dirname, '..', 'app', 'preload.js'), 'utf8');
-  assert.match(preload, /report: \(moving\) => ipcRenderer\.send\('playback:report', \{ moving: moving === true \}\)/);
+  assert.match(preload, /report: \(moving\) => ipcRenderer\.send\('playback:report', \{ moving: moving === true \? true : moving === false \? false : null \}\)/);
   const fn = RENDERER.slice(RENDERER.indexOf('function reportMoving()'), RENDERER.indexOf('function pausedNoteText'));
   assert.ok(fn.length > 100, 'the slice found the function');
-  assert.match(fn, /bgMedia\.movesNow\(\{ lean: leanOn, video: !!bgVideoEl, imageAnimates: !!bgImageUrl && leanDisplay\.mayAnimate\(bgImageUrl\) \}\)/);
+  assert.match(fn, /bgMedia\.movesNow\(\{ lean: leanOn, video: !!bgVideoEl, imageAnimates: bgImageUrl \? bgImageAnimated : false \}\)/);
   assert.match(fn, /if \(moving === movingReported\) return;/, 'only a change is sent');
   // every place the layer changes says so: the play rule (lean, the pause), a video removed (refused, replaced), an image painted
   assert.match(RENDERER, /function syncBackgroundPlayback\(\) \{[\s\S]*?reportMoving\(\);\s*\}/);
@@ -78,10 +78,19 @@ test('V5 (Dexter 2, Miguel G3): the lean colour comes from the guarded leanColou
 test('V4 (Dexter 1, Miguel Y1): the pause holds an animated picture on a canvas still, and every pause change re-decides the image', () => {
   const paint = RENDERER.slice(RENDERER.indexOf('function paintBackgroundImage('), RENDERER.indexOf('function syncBackgroundImage('));
   assert.ok(paint.length > 300, 'the slice found the function');
-  assert.match(paint, /bgImageHeld = !!url && imageHeldNow\(url\);/);
+  assert.match(paint, /bgImageHeld = !!url && imageHeldNow\(\);/);
   assert.match(paint, /c\.className = 'bg-still';/);
-  assert.match(paint, /if \(token !== bgStillToken \|\| !imageHeldNow\(url\)\) return;/, 'a late load after the pause ended draws nothing');
-  assert.match(RENDERER, /function syncBackgroundImage\(\) \{\s*if \(bgImageUrl && imageHeldNow\(bgImageUrl\) !== bgImageHeld\) paintBackgroundImage\(bgImageUrl\);\s*\}/);
+  assert.match(paint, /if \(token !== bgStillToken \|\| !imageHeldNow\(\)\) return;/, 'a late load after the pause ended draws nothing');
+  assert.match(RENDERER, /function syncBackgroundImage\(\) \{\s*if \(bgImageUrl && imageHeldNow\(\) !== bgImageHeld\) paintBackgroundImage\(bgImageUrl\);\s*\}/);
   assert.match(RENDERER, /function syncBackgroundPlayback\(\) \{[\s\S]*?syncBackgroundImage\(\);[\s\S]*?\n\}/, 'the pause push reaches the image');
   assert.match(HTML, /body\.lean #bg > \.bg-still[^{]*\{ display: none; \}|body\.lean #bg > \.bg-still \{ display: none; \}|\.bg-video, body\.lean #bg > \.bg-still \{ display: none; \}/);
+});
+
+test('V7: the picture\'s motion is the host\'s reading of its content, carried on the style message; the file name decides nothing', () => {
+  const host = fs.readFileSync(path.join(__dirname, '..', 'host', 'host.js'), 'utf8');
+  assert.match(host, /animated: r\.kind === 'image' \? fileMotion\(r\.background\) : null,/);
+  assert.match(host, /cliTheme: RUNNING_CLI_THEME,\s*animated: styleResolved\.animated \}/, 'the hello carries it too');
+  assert.match(RENDERER, /animated: bgMedia\.imageMotionOf\(msg\.style \|\| msg\)/);
+  assert.match(RENDERER, /bgImageAnimated = media\.tag === 'video' \? null : animated;/);
+  assert.doesNotMatch(RENDERER, /mayAnimate\(bgImageUrl\)|mayAnimate\(url\)/, 'no extension guess for the background');
 });

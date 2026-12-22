@@ -285,3 +285,16 @@ test('V6 PROPERTY: the count is null or 0..watched, and null exactly when a watc
     assert.strictEqual(n, said.filter((v) => v.includes(true)).length);
   }));
 });
+
+test('V7: a page that cannot tell whether its picture moves (moving: null) makes the count not known, unless another view moves', () => {
+  const { reg, view, report } = reportingWindows();
+  const p = fakeWin();
+  reg.watch(p, () => {});
+  const a = view(p);
+  report(a, { moving: null });
+  assert.strictEqual(reg.movingWindows(), null, 'not known: the line hides, never a confident 0');
+  report(view(p), { moving: true });
+  assert.strictEqual(reg.movingWindows(), 1, 'the window moves whatever the other view could not tell');
+  report(a, { moving: false });
+  assert.strictEqual(reg.movingWindows(), 1);
+});

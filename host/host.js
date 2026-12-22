@@ -72,6 +72,7 @@ const { normalizeCatalogue } = require('./models');
 const { createCatalogueCache } = require('./catalogue-cache');
 const { addSeat, removeSeat, seatWarnings, MAX_SEATS } = require('./seats');
 const { backgroundFor } = require('./background');
+const { fileMotion } = require('./image-motion');
 const { setBackground, resetBackground, resolveStyle, setLook, setMode, readLook, seedLookIfNew, rerollLook, matchLook } = require('./style');
 const { hasClaudeHistory } = require('./recent');
 const { projectRoots } = require('./project-roots');
@@ -818,6 +819,8 @@ function currentStyle() {
   return {
     background: r.background, source: r.source, kind: r.kind, setAt: r.setAt, look: r.look,
     cliTheme: RUNNING_CLI_THEME,
+    // #213 V7: whether the picture MOVES, read from its content once per picture (host/image-motion.js); null is not known
+    animated: r.kind === 'image' ? fileMotion(r.background) : null,
     theme: applyLook(theme, r.look),
   };
 }
@@ -3126,7 +3129,8 @@ wss.on('connection', (ws, req) => {
     theme: styleResolved.theme,
     hooks: helperExists,
     background: styleResolved.background,
-    style: { source: styleResolved.source, kind: styleResolved.kind, setAt: styleResolved.setAt, look: styleResolved.look, cliTheme: RUNNING_CLI_THEME },
+    style: { source: styleResolved.source, kind: styleResolved.kind, setAt: styleResolved.setAt, look: styleResolved.look, cliTheme: RUNNING_CLI_THEME,
+      animated: styleResolved.animated },
     usage: currentUsage(),
     // OSC 7501 (BACKLOG #116): what the CLI reports about itself; { live: false, root: null, children: [] } until it does.
     programStatus: programStatusHost.frame(),

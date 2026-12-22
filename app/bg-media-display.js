@@ -57,8 +57,9 @@ function playbackAction(state) {
 }
 
 /**
- * V4 (Dexter 1, Miguel Y1): the pause holds EVERY moving background, so a picture that may animate (a GIF, APNG, animated WebP or
- * SVG: lean-display mayAnimate) shows its first frame while it is on. Lean holds nothing: it shows no picture at all.
+ * V4 (Dexter 1, Miguel Y1): the pause holds EVERY moving background, so a picture that moves (a GIF, APNG, animated WebP or SVG;
+ * V7: read from its content, and one whose motion is not known is held too, the safe side) shows its first frame while it is on.
+ * Lean holds nothing: it shows no picture at all.
  */
 function holdsImage(state, animates) {
   const s = state && typeof state === 'object' ? state : {};
@@ -67,11 +68,21 @@ function holdsImage(state, animates) {
 
 /**
  * V6 (Dexter 3): what a page reports to main for Home's count: it shows a moving background now, a video (loaded, not refused) or a
- * picture that may animate. The pause does not change it (a held background is still one the switch holds); lean does (it shows neither).
+ * picture that moves. The pause does not change it (a held background is still one the switch holds); lean does (it shows neither).
+ * V7: `imageAnimates` is the host's reading of the picture's content (host/image-motion.js): null is not known, and so is the answer
+ * (the count line hides), unless a video already moves.
  */
 function movesNow(facts) {
   const f = facts && typeof facts === 'object' ? facts : {};
-  return f.lean !== true && (f.video === true || f.imageAnimates === true);
+  if (f.lean === true) return false;
+  if (f.video === true || f.imageAnimates === true) return true;
+  return f.imageAnimates === null ? null : false;
+}
+
+// V7: whether the host found the picture moving (its style message's `animated`); anything but a real boolean is not known
+function imageMotionOf(style) {
+  const a = style && typeof style === 'object' ? style.animated : undefined;
+  return a === true || a === false ? a : null;
 }
 
 // The unloaded video's file waits on the element (data-bg-src) for the way back. A video with no src decodes nothing: the
@@ -207,7 +218,7 @@ function leanColourOf(theme, light) {
   return c;
 }
 
-const API = { plainColourOf, leanColourOf, shouldPlay, playbackAction, holdsImage, movesNow, applyPlayback, mediaFor, fileUrl, unplayableNote, pausedNote };
+const API = { plainColourOf, leanColourOf, shouldPlay, playbackAction, holdsImage, movesNow, imageMotionOf, applyPlayback, mediaFor, fileUrl, unplayableNote, pausedNote };
 
 if (typeof module !== 'undefined' && module.exports) module.exports = API;
 else root.bgMedia = API;

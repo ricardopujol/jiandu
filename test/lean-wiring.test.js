@@ -165,7 +165,7 @@ test('#226 L1 (replaces the 2026-10-09 focused-and-no-night rule): the video is 
   assert.match(RENDERER, /lean: leanOn,[^\n]*\n\s*\}/);
   assert.doesNotMatch(RENDERER, /leanHeld|holdStill\(/);
   // the image layer's still is the PAUSE's (#213 V4), never lean's: lean shows no picture at all
-  assert.match(RENDERER, /const imageHeldNow = \(url\) => bgMedia\.holdsImage\(backgroundPlaybackState\(\), leanDisplay\.mayAnimate\(url\)\);/);
+  assert.match(RENDERER, /const imageHeldNow = \(\) => bgMedia\.holdsImage\(backgroundPlaybackState\(\), bgImageAnimated !== false\);/);
   // lean on and off re-decide the video through the one registered pair
   assert.match(RENDERER, /leanSuspender\.register\('background', \{ suspend: syncBackgroundPlayback, resume: syncBackgroundPlayback \}\)/);
   // Miguel Y2: the old rule's focus and night re-checks are gone with it (they re-decided nothing)

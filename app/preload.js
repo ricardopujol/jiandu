@@ -247,7 +247,7 @@ contextBridge.exposeInMainWorld('harness', {
         try { fn(state); } catch (err) { console.error('[preload] playback-state listener threw', err); }
       }), () => ipcRenderer.removeAllListeners('playback-state')),
     // V6 (#213): the page says whether it shows a moving background now, for Jiandu Home's count; main checks the shape
-    report: (moving) => ipcRenderer.send('playback:report', { moving: moving === true }),
+    report: (moving) => ipcRenderer.send('playback:report', { moving: moving === true ? true : moving === false ? false : null }),
   },
   // The Games panel (BACKLOG #41): the best of each wait game, install-wide. main keeps them (host/game-scores.js) and refuses
   // anything but one of the three games and a whole count.
