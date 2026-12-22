@@ -186,23 +186,18 @@ function isView(v) {
   return isObj(v) && Array.isArray(v.models) && Array.isArray(v.tiers) && Array.isArray(v.older);
 }
 
-// The family of the running model: the catalogue's word when it lists the model, else null (never a guess).
-function runningFamily(view, base) {
-  const m = view.models.find(x => isObj(x) && x.id === base);
-  return m && typeof m.family === 'string' ? m.family : null;
-}
-
 /** `{ tiers: [{ alias, label, context, isNew, current, targetId }], older: [{ id, label, context, current }] }`, or null. */
 function menuRows(view, opts) {
   if (!isView(view)) return null;
   const o = isObj(opts) ? opts : {};
   const run = splitRunning(o.running);
-  const family = run ? runningFamily(view, run.base) : null;
+  // Only the model the tab RUNS is ticked (lead decision, PR #291): a tier row when the running id (its [1m] suffix set
+  // aside) is that alias's target, an older row when it is that model. A tab on Opus 5.5 ticks "Opus 5.5", not "Opus 5.6".
   return {
     tiers: view.tiers.filter(isObj).map(t => ({
       alias: t.alias, label: t.name, context: contextLabel(t.contextTokens),
       isNew: isNew(o.seen, t.alias, t.targetId, o.now),
-      current: family !== null && t.family === family,
+      current: !!run && t.targetId === run.base,
       targetId: t.targetId,
     })),
     older: view.older.filter(isObj).map(m => ({

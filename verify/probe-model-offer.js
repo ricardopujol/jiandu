@@ -142,11 +142,14 @@ app.on('ready', async () => {
         model: b.dataset.model, name: b.querySelector('.tbm-name') && b.querySelector('.tbm-name').textContent,
         tick: b.querySelector('.tbm-tick') && b.querySelector('.tbm-tick').textContent, ctx: b.querySelector('.tbm-ctx') && b.querySelector('.tbm-ctx').textContent }));
       const older = [...m.querySelectorAll('.tbm-older-list > button')].map(b => b.dataset.model);
-      return { open: !m.hidden, tiers, older, olderOpen: !!(m.querySelector('.tbm-older') || {}).open };
+      const olderTicked = [...m.querySelectorAll('.tbm-older-list > button')].filter(b => b.querySelector('.tbm-tick').textContent === '\u2713').map(b => b.dataset.model);
+      return { open: !m.hidden, tiers, older, olderTicked, olderOpen: !!(m.querySelector('.tbm-older') || {}).open };
     })()`);
     check(menu.open && menu.tiers.length === 4, '1 the menu shows one row per tier', menu.tiers.map(t => t.name));
-    check(menu.tiers[0] && menu.tiers[0].model === 'opus' && menu.tiers[0].name === 'Opus 5.6' && menu.tiers[0].tick === '\u2713' && menu.tiers[0].ctx === '1M',
-      '1 the first row is "Opus 5.6", sends the alias, ticked as the session\'s tier, 1M', menu.tiers[0]);
+    check(menu.tiers[0] && menu.tiers[0].model === 'opus' && menu.tiers[0].name === 'Opus 5.6' && menu.tiers[0].ctx === '1M',
+      '1 the first row is "Opus 5.6", sends the alias, 1M', menu.tiers[0]);
+    check(menu.tiers.every(t => t.tick === '') && JSON.stringify(menu.olderTicked) === JSON.stringify(['claude-opus-5-5']),
+      '1 only the model the tab runs is ticked: "Opus 5.5" under Older models, no tier row', { tiers: menu.tiers.map(t => t.tick), older: menu.olderTicked });
     check(JSON.stringify(menu.older) === JSON.stringify(['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-4-5-20251001']) && !menu.olderOpen,
       '1 Older models (closed) lists the overflow models by id; deprecated is not shown', menu.older);
 

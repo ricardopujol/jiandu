@@ -266,15 +266,24 @@ test('offerFor: no catalogue, no running model: no banner', () => {
 
 // --- menuRows (K2) -------------------------------------------------------------------
 
-test('menuRows: tier rows with name, context, New and the session tier ticked', () => {
+test('menuRows: tier rows with name, context and New; only the model the tab runs is ticked', () => {
   const v = view();
   const seen = { aliases: { opus: { target: 'claude-opus-5-6', since: 100 } } };
+  // A tab on Opus 5.5: the "Opus 5.5" row under Older models is ticked, NOT the "Opus 5.6" tier row (lead decision, PR #291).
   const m = cat.menuRows(v, { running: 'claude-opus-5-5[1m]', seen, now: 100 + DAY });
-  assert.deepStrictEqual(m.tiers[0], { alias: 'opus', label: 'Opus 5.6', context: '1M', isNew: true, current: true, targetId: 'claude-opus-5-6' });
-  assert.strictEqual(m.tiers[1].current, false);
+  assert.deepStrictEqual(m.tiers[0], { alias: 'opus', label: 'Opus 5.6', context: '1M', isNew: true, current: false, targetId: 'claude-opus-5-6' });
+  assert.ok(m.tiers.every(t => !t.current));
   assert.deepStrictEqual(m.older[0], { id: 'claude-opus-5-5', label: 'Opus 5.5', context: '1M', current: true });
   assert.strictEqual(m.older[2].context, '200k');
   assert.strictEqual(cat.menuRows(null, {}), null);
+});
+
+test('menuRows: a tab on the alias target ticks that tier row (with or without [1m]), and no older row', () => {
+  for (const running of ['claude-opus-5-6', 'claude-opus-5-6[1m]']) {
+    const m = cat.menuRows(view(), { running, seen: null, now: 0 });
+    assert.deepStrictEqual(m.tiers.map(t => t.current), [true, false, false, false], running);
+    assert.ok(m.older.every(o => !o.current), running);
+  }
 });
 
 test('menuRows: an unknown running model ticks nothing', () => {

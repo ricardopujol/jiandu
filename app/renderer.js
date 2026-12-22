@@ -6845,7 +6845,7 @@ if (wandRoot) {
 // Rebuilt (not diffed) because there are only ever a handful of choices.
 //
 // DESIGN_MODEL_OFFER.md K2: with the CLI's catalogue, a row per tier labelled with the model its alias resolves to
-// ("Opus 5.6"), a tick on the session's tier, its context size and a New tag; a click sends the ALIAS, which the CLI
+// ("Opus 5.6"), a tick on the model the tab runs, its context size and a New tag; a click sends the ALIAS, which the CLI
 // resolves to its newest (M2). The older models sit in a closed group and send their full id. With no catalogue
 // (app/claude-model-catalog.js answers null), the four aliases as before. Text only: every label is escaped.
 function renderClaudeChoices() {
