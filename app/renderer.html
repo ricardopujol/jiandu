@@ -2110,6 +2110,38 @@
       cursor: pointer; color: var(--dim); padding: 0 3px; }
     .tb-model-choice .star.starred { color: var(--accent); }
     .tb-model-choice .star:hover { color: var(--accent); }
+    /* DESIGN_MODEL_OFFER.md K2: with the CLI's catalogue, one row per tier ("Opus 5.6"), the session's tier ticked, its
+       context size and a New tag; the older models in a closed group. Without it, the four aliases above. */
+    #tb-model-choices.has-tiers { display: flex; flex-direction: column; gap: 1px; min-width: 210px; }
+    #tb-model-choices.has-tiers .tb-model-choice > button[data-model] { flex: 1; display: flex; align-items: baseline; gap: 6px; }
+    .tbm-tick { width: 10px; flex: 0 0 10px; color: var(--model-accent); }
+    .tbm-name { flex: 1; }
+    .tbm-ctx { font-size: 10px; color: var(--dim); }
+    .tbm-new { font-size: 9px; font-weight: 600; padding: 0 4px; border-radius: 3px; letter-spacing: .03em;
+      color: var(--bg); background: var(--accent); }
+    .tbm-older { margin-top: 2px; padding-top: 3px; border-top: 1px solid var(--border); font-size: 11px; }
+    .tbm-older > summary { cursor: pointer; color: var(--dim); padding: 2px 7px; list-style-position: inside; }
+    .tbm-older > summary:hover { color: var(--text); }
+    .tbm-older-list { display: flex; flex-direction: column; gap: 1px; max-height: 220px; overflow-y: auto; }
+    .tbm-older-list > button { display: flex; align-items: baseline; gap: 6px; }
+
+    /* DESIGN_MODEL_OFFER.md M1, K7: the new-model offer, one line at the top of the terminal area (in focus mode the
+       terminal area is the whole window, so the same rule places it there). Above the other banners (15, 16). */
+    #model-offer {
+      position: absolute; top: 6px; left: 10px; right: 10px; z-index: 17;
+      display: flex; align-items: center; gap: 10px; padding: 5px 8px 5px 12px; border-radius: 5px;
+      font-size: 12px; line-height: 1.4; color: var(--text);
+      background: color-mix(in srgb, var(--accent) 12%, var(--chrome));
+      border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border)); border-left: 3px solid var(--accent);
+    }
+    #model-offer[hidden] { display: none; }
+    body.bar-open #model-offer { top: 46px; }
+    #model-offer-text { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #model-offer button { font: inherit; font-size: 11px; padding: 3px 10px; border-radius: 4px; cursor: pointer;
+      background: transparent; color: var(--text); border: 1px solid var(--border); }
+    #model-offer button:hover { border-color: var(--accent); }
+    #model-offer #model-offer-use { background: var(--accent); color: var(--bg); border-color: var(--accent); font-weight: 600; }
+    #model-offer #model-offer-use:hover { filter: brightness(1.1); }
 
     /* State is carried by opacity and a ring, so it still reads when the
        portrait itself is a placeholder. */
@@ -2543,6 +2575,12 @@
         <div id="chat-flip" role="status" hidden></div>
         <!-- Extension X1 (PR 1b). Other live claude sessions in this worktree:
              a warning, never a block. Dismissed until the set of sessions changes. -->
+        <!-- DESIGN_MODEL_OFFER.md M1: a newer model of this session's tier is out (app/claude-model-catalog.js offerFor). Text only. -->
+        <div id="model-offer" role="status" hidden>
+          <span id="model-offer-text"></span>
+          <button type="button" id="model-offer-use">Use in this tab</button>
+          <button type="button" id="model-offer-later">Not now</button>
+        </div>
         <div id="terminal-banner" role="status" hidden>
           <span id="terminal-banner-text"></span>
           <button type="button" id="terminal-banner-dismiss" title="Dismiss until the sessions change">&times;</button>
@@ -2925,6 +2963,7 @@
   <script src="./models-favourites.js"></script>
   <script src="./models-refresh.js"></script>
   <script src="./models-catalogue.js"></script>
+  <script src="./claude-model-catalog.js"></script>
   <script src="./council-display.js"></script>
   <script src="./paste-action.js"></script>
   <script src="./right-click-guard.js"></script>

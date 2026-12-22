@@ -3602,6 +3602,12 @@ window.addEventListener('DOMContentLoaded', () => {
       renderModels();
     }).catch(() => {});
   }
+  // DESIGN_MODEL_OFFER.md: the CLI's model catalogue (real names in the menu, the new-model offer), read by main at
+  // launch and pushed again when the file changes or another window says Not now.
+  if (window.harness && window.harness.modelOffer) {
+    window.harness.modelOffer.onUpdate(applyModelOffer);
+    refreshModelOffer();
+  }
   // The layout: drawn at once from this window's old settings, then from the
   // stored global layout once main answers (see loadLayout).
   //
@@ -6228,6 +6234,12 @@ let currentEffort = null;
 let currentTheme = null;
 let pendingModel = null;    // { kind:'model', value, startedAt } | null
 let pendingEffort = null;
+// The CLI's model catalogue as main last sent it, and the offer's state in this tab (DESIGN_MODEL_OFFER.md; see
+// renderModelOffer). Declared here, before anything that draws the top bar can run.
+let modelOfferSnap = { view: null, seen: null, dismissed: [] };
+const modelOfferClosedHere = [];
+let modelOlderOpen = false;
+let modelOfferShown = null;
 // What a chip says about a switch that timed out or was never sent, until the
 // next request or NOTICE_MS.
 const tbNotices = { model: null, effort: null };
@@ -6275,6 +6287,9 @@ function renderTopBar() {
   });
   topBarDisplay({ modelEl: tbModelEl, effortEl: tbEffortEl }, state);
   applyModelAccent(state.model.family, currentTheme);
+  // The running model or a pending switch changed: the offer and the menu's tick follow it.
+  renderModelOffer();
+  if (tbModelMenu && !tbModelMenu.hidden) renderClaudeChoices();
 }
 
 // The colour cue lives on a CSS var so the header chips and the active
@@ -6360,7 +6375,9 @@ function screenLines() {
 // the CLI offers Ctrl+Y to get it back (verify/probe-top-bar-truth.js).
 const PTY_STEP_MS = 120;
 
-function requestSwitch(kind, raw) {
+// Answers whether the command went to the typing step (false: refused before a key, the chip says why). `onRefused`
+// hears a refusal that comes later, from the typing itself.
+function requestSwitch(kind, raw, onRefused) {
   const lines = screenLines();
   if (vimInsertShown(lines)) vimSeen = true;
   const plan = planSwitch({
@@ -6369,11 +6386,12 @@ function requestSwitch(kind, raw) {
     screen: inputState(lines, { vim: vimSeen }),
     connected: !!ws && ws.readyState === WebSocket.OPEN,
     hostKind,
+    aliasTargets: modelAliasTargets(),
   });
   if (!plan.ok) {
     setTopBarNotice(kind, switchNotice({ kind, result: 'refused', notice: plan.notice }));
     renderTopBar();
-    return;
+    return false;
   }
   setTopBarNotice(kind, null);
   // Already running: the truth is broadcast only on a change, so waiting for
@@ -6395,8 +6413,17 @@ function requestSwitch(kind, raw) {
     const pending = kind === 'model' ? pendingModel : pendingEffort;
     if (request && pending === request) setPending(kind, null);
     setTopBarNotice(kind, switchNotice({ kind, result: 'refused', notice: `didn't send ${plan.command}: ${r.reason}` }));
+    if (typeof onRefused === 'function') onRefused();
     renderTopBar();
   });
+  return true;
+}
+
+// The catalogue's `{ alias: target id }`, so a tier alias is confirmed by the model it means (app/top-bar-display.js
+// modelMatches); null with no catalogue, which keeps the family rule.
+function modelAliasTargets() {
+  const v = modelOfferSnap.view;
+  return v && v.aliasTargets && typeof v.aliasTargets === 'object' ? v.aliasTargets : null;
 }
 
 /**
@@ -6816,9 +6843,17 @@ if (wandRoot) {
 // favourited ones first -- app/models-favourites.js's pinFavouritesFirst
 // decides the order, this only rewrites the container's markup to match.
 // Rebuilt (not diffed) because there are only ever a handful of choices.
+//
+// DESIGN_MODEL_OFFER.md K2: with the CLI's catalogue, a row per tier labelled with the model its alias resolves to
+// ("Opus 5.6"), a tick on the session's tier, its context size and a New tag; a click sends the ALIAS, which the CLI
+// resolves to its newest (M2). The older models sit in a closed group and send their full id. With no catalogue
+// (app/claude-model-catalog.js answers null), the four aliases as before. Text only: every label is escaped.
 function renderClaudeChoices() {
   const el = document.getElementById('tb-model-choices');
   if (!el) return;
+  const rows = claudeModelCatalog.menuRows(modelOfferSnap.view, { running: currentModel(), seen: modelOfferSnap.seen, now: Date.now() });
+  el.classList.toggle('has-tiers', !!rows);
+  if (rows) { el.innerHTML = catalogueChoicesHtml(rows); return; }
   const order = pinFavouritesFirst(MODEL_CHOICES, modelFavourites.claude, (id) => id);
   el.innerHTML = order.map((id) => {
     const starred = isFavourite(modelFavourites, 'claude', id);
@@ -6830,17 +6865,106 @@ function renderClaudeChoices() {
   }).join('');
 }
 
+function catalogueChoicesHtml(rows) {
+  const tiers = pinFavouritesFirst(rows.tiers, modelFavourites.claude, (t) => t.alias);
+  const tierHtml = tiers.map((t) => {
+    const starred = isFavourite(modelFavourites, 'claude', t.alias);
+    return '<span class="tb-model-choice">' +
+      '<button type="button" data-model="' + escapeHtml(t.alias) + '" title="/model ' + escapeHtml(t.alias) + ' (' + escapeHtml(t.targetId) + ')">' +
+        '<span class="tbm-tick">' + (t.current ? '✓' : '') + '</span>' +
+        '<span class="tbm-name">' + escapeHtml(t.label) + '</span>' +
+        (t.isNew ? '<span class="tbm-new">New</span>' : '') +
+        (t.context ? '<span class="tbm-ctx">' + escapeHtml(t.context) + '</span>' : '') +
+      '</button>' +
+      '<button type="button" class="star' + (starred ? ' starred' : '') + '" data-star-claude="' +
+        escapeHtml(t.alias) + '" title="' + (starred ? 'unfavourite' : 'favourite') + ' ' + escapeHtml(t.label) + '">' +
+        (starred ? '★' : '☆') + '</button></span>';
+  }).join('');
+  if (!rows.older.length) return tierHtml;
+  const olderHtml = rows.older.map((m) =>
+    '<button type="button" data-model="' + escapeHtml(m.id) + '" title="/model ' + escapeHtml(m.id) + '">' +
+      '<span class="tbm-tick">' + (m.current ? '✓' : '') + '</span>' +
+      '<span class="tbm-name">' + escapeHtml(m.label) + '</span>' +
+      (m.context ? '<span class="tbm-ctx">' + escapeHtml(m.context) + '</span>' : '') +
+    '</button>').join('');
+  // Kept open across a redraw (a catalogue push while the menu is up must not fold it under the pointer).
+  const open = modelOlderOpen ? ' open' : '';
+  return tierHtml + '<details class="tbm-older"' + open + '><summary>Older models</summary><div class="tbm-older-list">' + olderHtml + '</div></details>';
+}
+
+// --- the new-model offer (DESIGN_MODEL_OFFER.md M1, K4-K7) ---------------------------------------------------
+// `modelOfferSnap` is main's last answer (app/model-offer-bridge.js): `{ view, seen, dismissed }`; `view: null` is
+// "no catalogue", which shows the four aliases and no banner. Use in this tab closes the banner in this tab only
+// (`modelOfferClosedHere`); Not now closes that model id everywhere, through main's store.
+
+function applyModelOffer(snap) {
+  const s = snap && typeof snap === 'object' ? snap : {};
+  modelOfferSnap = {
+    view: s.view && typeof s.view === 'object' ? s.view : null,
+    seen: s.seen && typeof s.seen === 'object' ? s.seen : null,
+    dismissed: Array.isArray(s.dismissed) ? s.dismissed : [],
+  };
+  renderClaudeChoices();
+  renderModelOffer();
+}
+
+function refreshModelOffer() {
+  if (!(window.harness && window.harness.modelOffer)) return;
+  window.harness.modelOffer.get().then((snap) => { if (snap) applyModelOffer(snap); }).catch(() => {});
+}
+
+function renderModelOffer() {
+  const modelOfferEl = document.getElementById('model-offer');
+  const modelOfferTextEl = document.getElementById('model-offer-text');
+  if (!modelOfferEl) return;
+  const offer = hostKind === 'shell' || pendingModel ? null : claudeModelCatalog.offerFor({
+    view: modelOfferSnap.view, running: currentModel(), dismissed: modelOfferSnap.dismissed,
+    turn: sessionTurn, closedHere: modelOfferClosedHere,
+  });
+  modelOfferShown = offer;
+  modelOfferEl.hidden = !offer;
+  if (offer && modelOfferTextEl) modelOfferTextEl.textContent = offer.text;
+}
+
+if (document.getElementById('model-offer')) {
+  document.getElementById('model-offer').addEventListener('click', (e) => {
+    const offer = modelOfferShown;
+    if (!offer) return;
+    if (e.target.closest('#model-offer-use')) {
+      // Typed like the menu's own click (K5): `/model opus`, with the session's [1m] kept. A refusal (a dialog open, a
+      // draft over several lines) leaves the banner up, and the chip says why.
+      const reopen = () => {
+        const i = modelOfferClosedHere.indexOf(offer.targetId);
+        if (i !== -1) modelOfferClosedHere.splice(i, 1);
+        renderModelOffer();
+      };
+      if (requestSwitch('model', offer.value, reopen) === true) modelOfferClosedHere.push(offer.targetId);
+      renderModelOffer();
+      term.focus();
+    } else if (e.target.closest('#model-offer-later')) {
+      modelOfferSnap = { ...modelOfferSnap, dismissed: modelOfferSnap.dismissed.concat([offer.targetId]) };
+      renderModelOffer();
+      if (window.harness && window.harness.modelOffer) {
+        window.harness.modelOffer.dismiss(offer.targetId).then((snap) => { if (snap) applyModelOffer(snap); }).catch(() => {});
+      }
+      term.focus();
+    }
+  });
+}
+
 // The menus sit at body level, position:fixed (renderer.html says why), so
 // each one is placed against its chip when it opens: shown first, so it has a
-// size to measure.
-function toggleMenu(menu, otherMenu, chip) {
+// size to measure. `anchorRect` places it against a rectangle instead (the model menu opened by Ctrl+Shift+M while
+// the chip is hidden: focus mode).
+function toggleMenu(menu, otherMenu, chip, anchorRect) {
   if (!menu) return;
   const opening = menu.hidden;
   if (otherMenu) otherMenu.hidden = true;
   menu.hidden = !opening;
   if (!opening) return;
-  if (chip) {
-    const at = menuPlacement(chip.getBoundingClientRect(),
+  const rect = anchorRect || (chip ? chip.getBoundingClientRect() : null);
+  if (rect) {
+    const at = menuPlacement(rect,
       { width: menu.offsetWidth, height: menu.offsetHeight },
       { width: window.innerWidth, height: window.innerHeight });
     menu.style.left = `${at.left}px`;
@@ -6851,10 +6975,36 @@ function toggleMenu(menu, otherMenu, chip) {
   if (menu === tbModelMenu && tbModelCustom) tbModelCustom.focus({ preventScroll: true });
 }
 
+// DESIGN_MODEL_OFFER.md K8: Ctrl+Shift+M (main's key, app/tab-shell.js shortcutFor -> 'model-menu') opens the model
+// menu: at the chip when it shows, else at the terminal's top-right (focus mode hides the header). Esc closes it and
+// gives the keyboard back to the terminal.
+let modelMenuByKey = false;
+function openModelMenuByKey() {
+  if (!tbModelMenu) return;
+  if (!tbModelMenu.hidden) { closeTopBarMenus(); return; }
+  refreshModelOffer();
+  renderClaudeChoices();
+  const chipShows = !!(tbModelEl && tbModelEl.getClientRects().length && tbModelEl.offsetParent !== null);
+  let anchor = null;
+  if (!chipShows) {
+    const wrap = document.getElementById('termwrap');
+    const r = wrap ? wrap.getBoundingClientRect() : { top: 0, right: window.innerWidth };
+    tbModelMenu.hidden = false;                       // measured before it is placed
+    const w = tbModelMenu.offsetWidth;
+    tbModelMenu.hidden = true;
+    anchor = { left: r.right - w - 12, top: r.top + 8, bottom: r.top + 8 };
+  }
+  toggleMenu(tbModelMenu, tbEffortMenu, chipShows ? tbModelEl : null, anchor);
+  modelMenuByKey = true;
+}
+window.openModelMenu = openModelMenuByKey;
+
 function closeTopBarMenus() {
   const open = (tbModelMenu && !tbModelMenu.hidden) || (tbEffortMenu && !tbEffortMenu.hidden);
   if (tbModelMenu) tbModelMenu.hidden = true;
   if (tbEffortMenu) tbEffortMenu.hidden = true;
+  if (open && modelMenuByKey) term.focus();
+  modelMenuByKey = false;
   return open;
 }
 
@@ -6865,7 +7015,19 @@ function submitCustomModel() {
   closeTopBarMenus();
 }
 
-if (tbModelEl) tbModelEl.addEventListener('click', () => toggleMenu(tbModelMenu, tbEffortMenu, tbModelEl));
+if (tbModelEl) {
+  tbModelEl.addEventListener('click', () => {
+    // K1: the catalogue is re-read on every open; the menu draws from the last answer at once and redraws on the new one.
+    if (tbModelMenu && tbModelMenu.hidden) { refreshModelOffer(); renderClaudeChoices(); }
+    toggleMenu(tbModelMenu, tbEffortMenu, tbModelEl);
+  });
+}
+if (tbModelMenu) {
+  // The Older models group stays as the person left it across a redraw. `toggle` does not bubble: caught on the way down.
+  tbModelMenu.addEventListener('toggle', (e) => {
+    if (e.target && e.target.classList && e.target.classList.contains('tbm-older')) modelOlderOpen = e.target.open;
+  }, true);
+}
 if (tbEffortEl) tbEffortEl.addEventListener('click', () => toggleMenu(tbEffortMenu, tbModelMenu, tbEffortEl));
 if (tbModelMenu) {
   tbModelMenu.addEventListener('click', (e) => {
@@ -7953,6 +8115,7 @@ function handleControl(msg) {
     roster.clear();
     for (const r of msg.roster || []) roster.set(r.agent, r);
     sessionTurn = msg.turn === undefined ? null : msg.turn;
+    renderModelOffer();
     // The terminal bar: the latest prompt (no place in this buffer: it shows) and the bedtime night; both absent
     // from an older host, which is "none", never a stale one.
     applyBarPrompt(msg.prompt, false);
@@ -8131,7 +8294,7 @@ function handleControl(msg) {
     clearStaleNotice('model');
     if (pendingModel) {
       const res = pendingResolver(pendingModel, {
-        type: 'truth', kind: 'model', at: msg.at, matches: modelMatches(liveModel, pendingModel.value),
+        type: 'truth', kind: 'model', at: msg.at, matches: modelMatches(liveModel, pendingModel.value, modelAliasTargets()),
       });
       pendingModel = res.pending;
     }
@@ -8174,6 +8337,7 @@ function handleControl(msg) {
     paintBar();
     reportTabStatus();
     mapRefresh();
+    renderModelOffer();           // DESIGN_MODEL_OFFER.md K6: the offer shows only while the session is idle
     return;
   }
   if (msg.type === 'chat') {
@@ -8453,7 +8617,7 @@ function connect() {
       renderQuota({ ok: false, state: 'absent', windows: [], error: 'the connection to the session dropped' });
     }
     // Nobody is telling us what the session is doing now: unknown, not the last thing it said.
-    if (sessionTurn !== null) { sessionTurn = null; paintBar(); reportTabStatus(); chatRefreshView(); }
+    if (sessionTurn !== null) { sessionTurn = null; paintBar(); reportTabStatus(); chatRefreshView(); renderModelOffer(); }
     // ...and the same for what the CLI reported about itself (OSC 7501): no program state, no header dot class.
     applyProgramStatus(null, 'lost');
     // The night is the host's word and nobody is telling us now: unknown (no night tab, no moon), not the last word.
