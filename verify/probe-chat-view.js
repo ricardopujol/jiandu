@@ -451,9 +451,18 @@ async function main() {
     check('I: a light look is on', !!light, JSON.stringify(await chat(app).then(c => c && c.lookMode)));
     seeThrough('a picture, in a light look', light);
     await sleep(600);
+    // #208 R1 (B, dark glass): over a picture a light look's bubbles are light glass with dark text, a dark look's dark glass with white text
+    const glass = (c) => (c && c.bubbleBoxes ? c.bubbleBoxes : []);
+    const lightNow = await chat(app);
+    check('R1: a light look over a picture: light glass, dark text, blurred', glass(lightNow).length > 0 && glass(lightNow).every(b => b.color === 'rgb(17, 17, 17)' && /blur/.test(b.blur)),
+      JSON.stringify(glass(lightNow).map(b => [b.color, b.blur])));
     await shoot(app, 'chat-bg-light');
     await view(app, 'bgStyle', { action: 'set-mode', mode: 'dark' });
-    await waitFor(async () => { const c = await chat(app); return c && c.lookMode !== 'light' ? c : null; }, 15000);
+    const darkNow = await waitFor(async () => { const c = await chat(app); return c && c.lookMode !== 'light' ? c : null; }, 15000);
+    check('R1: a dark look over a picture: dark glass, white text, blurred', glass(darkNow).length > 0 && glass(darkNow).every(b => b.color === 'rgb(255, 255, 255)' && /blur/.test(b.blur)),
+      JSON.stringify(glass(darkNow).map(b => [b.color, b.blur, b.bg])));
+    await sleep(600);
+    await shoot(app, 'chat-bg-dark');
   }
 
   // J (#172) ------------------------------------------------------------------------
