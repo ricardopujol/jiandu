@@ -122,8 +122,11 @@
 
     /* #226 L1 (pick pending; B built): lean mode shows no picture and no video. #bg is one flat colour, the app colour made dark
        (about a third app colour, the rest near-black), with no veil over it. The video is unloaded by renderer.js (bg-media-display
-       'unload'), not only hidden here. THE ONE RULE for the colour: A = var(--bg); B = the mix below; C = #0d0e12 for every project. */
+       'unload'), not only hidden here. THE ONE RULE for the colour: A = var(--bg); B = the mix below; C = #0d0e12 for every project.
+       A LIGHT look mixes toward near-white instead (an open question for Ricardo): its terminal text is dark, and B's near-black
+       turned a light app colour into a mid grey under it (measured: rgb(79, 80, 88) under #1d1e29, verify/probe-lean.js). */
     body.lean { --lean-colour: color-mix(in srgb, var(--bg) 32%, #07080b); }
+    html[data-look-mode="light"] body.lean { --lean-colour: color-mix(in srgb, var(--bg) 32%, #f4f4f6); }
     body.lean #bg { background-image: none !important; background-color: var(--lean-colour); }
     body.lean #bg::after, body.lean #bg > .bg-video { display: none; }
 

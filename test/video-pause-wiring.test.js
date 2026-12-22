@@ -46,7 +46,9 @@ test('an unloaded video (no src) never counts as a broken one', () => {
 
 test('#226 L1: lean paints the lean colour on #bg in ONE rule, and no picture, video or veil shows', () => {
   assert.match(HTML, /--lean-colour: color-mix\(in srgb, var\(--bg\) 32%, #07080b\);/);
-  assert.strictEqual((HTML.match(/--lean-colour:/g) || []).length, 1, 'one place to swap A / B / C');
+  // a light look mixes toward near-white instead (dark text must read on it: the light veil's rule); one rule per look mode
+  assert.match(HTML, /html\[data-look-mode="light"\] body\.lean \{ --lean-colour: color-mix\(in srgb, var\(--bg\) 32%, #f4f4f6\); \}/);
+  assert.strictEqual((HTML.match(/--lean-colour:/g) || []).length, 2, 'one place per look mode to swap A / B / C');
   assert.match(HTML, /body\.lean #bg \{ background-image: none !important; background-color: var\(--lean-colour\); \}/);
   assert.match(HTML, /body\.lean #bg::after, body\.lean #bg > \.bg-video \{ display: none; \}/);
 });

@@ -310,6 +310,22 @@ async function main() {
   check('2: lean paints no picture (the generated art is not shown) and #bg is the lean colour, not the app colour, with no veil',
     !!lean && lean.bg.shownImage === 'none' && lean.bg.colour !== 'rgba(0, 0, 0, 0)' && lean.bg.colour !== n0.bg.colour && lean.bg.veilDisplay === 'none',
     JSON.stringify({ normal: n0.bg, lean: lean.bg }));
+  // the terminal's text must read on the lean colour (this probe's project has a LIGHT look: B's near-black mix made it a mid grey
+  // under dark text, so a light look mixes toward near-white)
+  const rgbOf = (v) => {
+    const m = /^rgba?\((\d+), (\d+), (\d+)/.exec(v || '');
+    if (m) return m.slice(1, 4).map(Number);
+    const c = /^color\(srgb ([\d.]+) ([\d.]+) ([\d.]+)/.exec(v || '');
+    if (c) return c.slice(1, 4).map((x) => Math.round(Number(x) * 255));
+    const h = /^#([0-9a-f]{6})$/i.exec(v || '');
+    return h ? [0, 2, 4].map((i) => parseInt(h[1].slice(i, i + 2), 16)) : null;
+  };
+  const lum = (rgb) => { const f = (c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(rgb[0]) + 0.7152 * f(rgb[1]) + 0.0722 * f(rgb[2]); };
+  const fg = rgbOf(lean.termTheme && lean.termTheme.foreground);
+  const ground = rgbOf(lean.bg.colour);
+  const ratio = fg && ground ? (Math.max(lum(fg), lum(ground)) + 0.05) / (Math.min(lum(fg), lum(ground)) + 0.05) : null;
+  check('2: the terminal\'s text reads on the lean colour (4.5:1 at least)', ratio !== null && ratio >= 4.5,
+    JSON.stringify({ text: lean.termTheme && lean.termTheme.foreground, ground: lean.bg.colour, ratio: ratio && Number(ratio.toFixed(2)) }));
   await blurWin(app);
   await sleep(600);
   const leanBlur = await leanPage(app);
