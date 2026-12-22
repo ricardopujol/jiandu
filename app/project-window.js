@@ -801,9 +801,13 @@ function createProjectWindow({ launchCwd, electron, config, services }) {
     const sel = selectedView();
     const live = !!sel && !sel.webContents.isDestroyed();
     lastStripAccent = live ? stripAccent.show(sel.webContents) : null;
-    lastStripFrame = { bg: live ? stripFrameBg.show(sel.webContents) : null, text: live ? stripFrameText.show(sel.webContents) : null };
+    const frame = { bg: live ? stripFrameBg.show(sel.webContents) : null, text: live ? stripFrameText.show(sel.webContents) : null };
     win.webContents.send('strip-accent', lastStripAccent);
-    win.webContents.send('strip-frame', lastStripFrame);
+    // Only when it changed (Miguel G3): this runs on every model push. A reloaded strip page is told by did-finish-load.
+    if (frame.bg !== lastStripFrame.bg || frame.text !== lastStripFrame.text) {
+      lastStripFrame = frame;
+      win.webContents.send('strip-frame', lastStripFrame);
+    }
     if (indexing) indexing.setAccent(lastStripAccent);
   }
 

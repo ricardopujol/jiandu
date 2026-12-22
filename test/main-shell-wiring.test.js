@@ -648,7 +648,9 @@ test('focus colour frame C3/C12: a tab reports its app and text colours; main ke
   assert.match(handler, /if \(keptBg \|\| keptText\) owner\.pushStripAccent\(\);/);
   const push = bodyAt(MAIN, MAIN.indexOf('function pushStripAccent('));
   assert.match(push, /stripFrameBg\.show\(sel\.webContents\)/, 'the SELECTED tab\'s own colours, never the last ones sent');
-  assert.match(push, /win\.webContents\.send\('strip-frame', lastStripFrame\)/);
+  // Miguel G3: pushStripAccent runs on every model push; the frame goes out only when bg or text changed.
+  assert.match(push, /if \(frame\.bg !== lastStripFrame\.bg \|\| frame\.text !== lastStripFrame\.text\) \{\s*lastStripFrame = frame;\s*win\.webContents\.send\('strip-frame', lastStripFrame\);\s*\}/);
+  assert.strictEqual((push.match(/send\('strip-frame'/g) || []).length, 1, 'no unguarded send');
 });
 
 test('L1 #1: Ctrl+Shift+F toggles it, and only a tab view may ask through IPC', () => {
