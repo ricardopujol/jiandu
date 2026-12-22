@@ -865,6 +865,13 @@ function createProjectWindow({ launchCwd, electron, config, services }) {
       else if (action === 'new-branch') openBranchForm();
       else if (action === 'focus-mode') setFocusMode(!focusMode);
       else if (action === 'index-note') { if (indexing) indexing.focusField(); }
+      else if (action === 'model-menu') {
+        // DESIGN_MODEL_OFFER.md K8: the selected tab's model menu (at its chip, or the terminal's corner in focus mode).
+        const v = selectedView();
+        if (v && !v.webContents.isDestroyed()) {
+          v.webContents.executeJavaScript('window.openModelMenu && window.openModelMenu()').catch(() => {});
+        }
+      }
       else if (action === 'shortcuts') {
         // The page lives in the tab view (it opens over that window); with none selected the key's own contents take it.
         const v = selectedView();
