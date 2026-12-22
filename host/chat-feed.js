@@ -19,6 +19,8 @@
  * PreToolUse, PostToolUse AND PostToolUseFailure all reach the host (host/settings-writer.js; test/chat-working-line.test.js
  * pins it), so its end is always heard. It is set at the PreToolUse and cleared at that call's Post / PostToolUseFailure, at
  * a new prompt and at the turn's end. A tool the host never hears about can never be named as if it were running.
+ * A refused call (a deny rule, a blocking hook) gets no Post: a later main-session call of any tool ends it (R2-1, see the
+ * PreToolUse case for the parallel-subagent exception).
  * A prompt that is another session's message (`<cross-session-message ...>`) is a one-line note and its content is
  * dropped. `working` is true from a prompt until the turn's Stop, StopFailure, SessionEnd or Notification idle_prompt
  * (Esc fires no Stop); each of those clears `doing` too.
@@ -54,6 +56,8 @@ const SHOWN_TOOLS = new Map([
   ['Agent', (i) => oneLine(i.description) || oneLine(i.subagent_type)],
   ['Task', (i) => oneLine(i.description) || oneLine(i.subagent_type)],
 ]);
+// The shown calls that run side by side for minutes (parallel subagents), so a later call does not by itself end them (R2-1).
+const AGENT_KINDS = new Set(['Agent', 'Task']);
 
 /** A shown tool's call as "Tool: what it is for", or "Tool" with no description; null for a tool not in SHOWN_TOOLS. */
 function toolShortForm(name, input) {
@@ -117,7 +121,14 @@ function createChatFeed({ now = Date.now } = {}) {
         const text = working ? toolShortForm(p.tool_name, p.tool_input) : null;
         // the same call heard twice (two hook entries can match one tool) is one call: by its id, or with no id the same newest call
         const seen = useId !== null ? running.some(r => r.id === useId) : running.length > 0 && running[running.length - 1].id === null && running[running.length - 1].text === text;
-        if (text !== null && !seen) running.push({ id: useId, tool: oneLine(p.tool_name), text });
+        // PR #295 Dexter r2 R2-1: a call that a deny rule or a blocking hook refused gets NO Post (mood-machine.js noteTool says the
+        // same), so a later call of the main session, of ANY tool (Read and Grep are hooked for occupancy), ends the older ones -- the
+        // mood machine's own rule. One exception keeps parallel subagents named: an Agent/Task call stays while no call has ended
+        // since it began (they start together in one burst, and none ends before the burst is out); once a sibling has ended, the
+        // next call proves its group is over. Wrongly ending a read-only Bash that runs beside another call only under-reports:
+        // the plain line, never a stale name.
+        if (!seen) running = running.filter(r => AGENT_KINDS.has(r.tool) && !r.passed);
+        if (text !== null && !seen) running.push({ id: useId, tool: oneLine(p.tool_name), text, passed: false });
         return false;        // the task is not the conversation: note() sends it in its own frame
       }
       case 'PostToolUse':
@@ -127,6 +138,7 @@ function createChatFeed({ now = Date.now } = {}) {
         let at = useId !== null ? running.findIndex(r => r.id === useId) : -1;
         if (at < 0 && useId === null) at = running.map(r => r.tool).lastIndexOf(tool);
         if (at >= 0) running.splice(at, 1);
+        for (const r of running) r.passed = true;      // a call ended while these ran: the next call is a later group
         return false;
       }
       case 'UserPromptSubmit': {

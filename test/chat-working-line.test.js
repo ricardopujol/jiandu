@@ -170,6 +170,46 @@ test('two calls at once: the newer is named; when it ends the older one still ru
   assert.strictEqual(f.doing(), null);
 });
 
+test('Dexter r2 R2-1: a refused call (no Post) is not named once the turn moves on to a later call of any tool', () => {
+  // a deny rule or a blocking hook: PreToolUse fires, no PostToolUse / PostToolUseFailure ever does
+  for (const next of [pre('Read', { file_path: 'C:/x/a.js' }), pre('Grep', { pattern: 'x' }), pre('Edit', { file_path: 'a' }),
+    pre('Bash', { description: 'List the folder' }, 'b2'), pre('Agent', { description: 'Explore' }, 'a9')]) {
+    const f = turn();
+    f.handle(pre('Bash', { description: 'Delete the build folder', command: 'rm -rf build' }, 'b1'));
+    f.handle(next);
+    const now = f.doing();
+    assert.notStrictEqual(now, 'Bash: Delete the build folder', next.payload.tool_name);
+    assert.ok(now === null || !now.includes('Delete the build folder'), next.payload.tool_name);
+    if (next.payload.tool_use_id) f.handle(post(next.payload.tool_name, next.payload.tool_use_id));
+    assert.strictEqual(f.doing(), null, `after ${next.payload.tool_name} ends, nothing runs: the refused call is not named again`);
+    assert.strictEqual(f.snapshot().working, true, 'the turn goes on');
+  }
+});
+
+test('Dexter r2 R2-1: a refused Agent call ends at the first later call once a call has ended', () => {
+  const f = turn();
+  f.handle(pre('Agent', { description: 'Refused helper' }, 'a1'));   // blocked by a hook: no Post
+  f.handle(pre('Bash', { description: 'Check the tree' }, 'b1'));
+  f.handle(post('Bash', 'b1'));
+  f.handle(pre('Read', { file_path: 'a.js' }));
+  assert.strictEqual(f.doing(), null);
+});
+
+test('Dexter r2 R2-1: parallel subagents stay named while they run; a later group ends them all', () => {
+  const f = turn();
+  f.handle(pre('Agent', { description: 'One' }, 'a1'));
+  f.handle(pre('Agent', { description: 'Two' }, 'a2'));
+  f.handle(pre('Task', { description: 'Three' }, 'a3'));
+  assert.strictEqual(f.doing(), 'Task: Three');
+  f.handle(post('Task', 'a3'));
+  assert.strictEqual(f.doing(), 'Agent: Two');
+  f.handle(post('Agent', 'a2'));
+  assert.strictEqual(f.doing(), 'Agent: One');
+  // a1 never got its Post, and the main session calls again: its group is over
+  f.handle(pre('Grep', { pattern: 'x' }));
+  assert.strictEqual(f.doing(), null);
+});
+
 test('a call heard twice (two hook entries) ends with its one Post; with no ids the newest of that tool ends', () => {
   const f = turn();
   f.handle(pre('Agent', { description: 'x' }, 'a1'));
@@ -216,9 +256,9 @@ test('Miguel I1: a task change is a small chat-doing frame with no messages; a c
   const prompt = f.note(ev('UserPromptSubmit', { prompt: 'go' }));
   assert.strictEqual(prompt.type, 'chat');
   assert.strictEqual(prompt.chat.messages.length, 1);
+  assert.strictEqual(f.note(pre('Read', { file_path: 'a.js' })), null, 'a tool that is not shown sends nothing');
   const started = f.note(pre('Bash', { description: 'Run it' }, 't1'));
   assert.deepStrictEqual(started, { type: 'chat-doing', doing: 'Bash: Run it' });
-  assert.strictEqual(f.note(pre('Read', { file_path: 'a.js' })), null, 'a tool that is not shown sends nothing');
   assert.deepStrictEqual(f.note(post('Bash', 't1')), { type: 'chat-doing', doing: null });
   assert.strictEqual(f.note(post('Bash', 't1')), null, 'nothing changed: nothing sent');
   const stop = f.note(ev('Stop', { last_assistant_message: 'done' }));
