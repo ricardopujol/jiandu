@@ -67,8 +67,11 @@ test('#206: the working line names the task, picked by workingLine, as text', ()
   assert.strictEqual(els.working.textContent, 'Claude is working · Read: <b>x</b>.js');
   assert.strictEqual(els.working.querySelector('b'), null, 'the task is text, never markup');
   assert.strictEqual(els.working.title, els.working.textContent, 'the tooltip holds what the ellipsis cuts');
-  view.update({ messages: [], working: true, doing: 'Read: x.js', program: { state: 'working', msg: 'Compiling' }, view: show });
+  view.update({ messages: [], working: true, doing: 'Bash: Compiling', program: { state: 'working', msg: 'Compiling' }, view: show });
   assert.strictEqual(els.working.textContent, 'Claude is working · Compiling');
+  view.update({ messages: [], working: true, doing: 'Bash', program: { state: 'working', msg: 'Running make --token=abc' }, view: show });
+  assert.strictEqual(els.working.textContent, 'Claude is working…', 'a CLI msg that is not the running call\'s description is not shown (Dexter r2 O1)');
+  assert.strictEqual(els.working.title, 'Claude is working…');
   view.update({ messages: [], working: true, view: show });
   assert.strictEqual(els.working.textContent, 'Claude is working…');
 });

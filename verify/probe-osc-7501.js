@@ -347,6 +347,43 @@ async function partC(tmp) {
     console.log('   MEASURED every root report (state, kind, title, msg) over both turns: ' + JSON.stringify(said));
     console.log('   MEASURED a working report that carried a msg or title: ' + JSON.stringify(said.filter(r => r.state === 'working' && (r.msg || r.title))));
     console.log('   MEASURED the shell command text in any report: ' + said.some(r => /probe-7501-marker/.test(`${r.title} ${r.msg}`)));
+
+    // PR #295 Dexter r2 O1: four more cases, each one turn. A timeline of every 7501 report and every hook line, in arrival order with
+    // milliseconds from the prompt, so "does the msg carry the pattern / the command" and "does it linger after the call's Post" are read
+    // off it. A turn that blocks on a dialog (a permission prompt) is ended with Esc after 90 s and says so. Measurement only: never fails.
+    const measureTurn = async (label, prompt, marker) => {
+      await sleep(1500);
+      const f0 = win.frames.length;
+      const o0 = h.out.length;
+      const t0 = Date.now();
+      const timeline = [];
+      let seenF = f0;
+      let seenO = o0;
+      win.type(prompt);
+      await sleep(500);
+      win.type('\r');
+      let ended = false;
+      while (Date.now() - t0 < 90000 && !ended) {
+        await sleep(100);
+        for (; seenF < win.frames.length; seenF++) {
+          const f = win.frames[seenF];
+          if (f.type !== 'program-status' || !f.root) continue;
+          timeline.push({ ms: Date.now() - t0, status: f.root.state, msg: f.root.msg || null, title: f.root.title || null });
+          if (f.root.state === 'done') ended = true;
+        }
+        const fresh = h.out.slice(seenO);
+        seenO = h.out.length;
+        for (const line of fresh.split('\n')) if (/\[hook\] /.test(line)) timeline.push({ ms: Date.now() - t0, hook: line.replace(/^.*\[hook\] /, '').trim() });
+      }
+      if (!ended) { win.type('\x1b'); await sleep(1500); }
+      const carried = timeline.some(e => (e.msg && e.msg.includes(marker)) || (e.title && e.title.includes(marker)));
+      console.log(`   MEASURED O1 ${label}: ended=${ended} marker-in-a-report=${carried}`);
+      console.log(`   MEASURED O1 ${label} timeline: ${JSON.stringify(timeline)}`);
+    };
+    await measureTurn('grep', 'Use the Grep tool to search this repository for the pattern probe7501grepmarker . Then reply with the single word ok.', 'probe7501grepmarker');
+    await measureTurn('bash-no-description', 'Use the Bash tool to run the command: echo probe7501nodesc . Do NOT set the Bash tool\'s description parameter: leave it out. Then reply with the single word ok.', 'probe7501nodesc');
+    await measureTurn('powershell', 'Use the PowerShell tool (not Bash) to run the command: Write-Output probe7501psmarker . If there is no PowerShell tool, say so in one word: none. Otherwise reply with the single word ok.', 'probe7501psmarker');
+    await measureTurn('after-the-call', 'Use the Bash tool to run the command: echo probe7501after . Then, after it returns, write a paragraph of about 250 words about rivers.', 'probe7501after');
   } finally {
     win.type('\x03'); await sleep(300); win.type('\x03');
     win.close();

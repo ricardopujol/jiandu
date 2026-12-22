@@ -35,10 +35,23 @@ const WORKING_PLAIN = `${WORKING_HEAD}…`;
 // A lone surrogate (a status cut mid-character upstream, Dexter 5) is dropped, so no half character reaches the line.
 const LONE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
 const oneLine = (s) => (typeof s === 'string' ? s.replace(LONE, '').replace(/\s+/g, ' ').trim() : '');
+// PR #295 Dexter r2 O1, MEASURED (verify/probe-osc-7501.js partC, claude-opus-5-6): the CLI's working msg is free text that can carry a
+// secret or be stale -- "Searching for <the Grep pattern>", "Running <the command>" for a Bash call with no description, the last call's
+// description for seconds after that call's PostToolUse, and on a turn that ran no tool, text about earlier work with a file path in it.
+// So the msg is shown ONLY when it is the description of the shown call running now (`doing` is "<Tool>: <description>", the
+// description cut to host/chat-feed.js DOING_MAX with a closing "…"); any other msg gives the plain line. A blank msg leaves `doing`.
+const describes = (said, doing) => {
+  const at = doing.indexOf(': ');
+  if (at < 0) return false;
+  const told = doing.slice(at + 2);
+  return told.endsWith('…') ? told.length > 1 && said.startsWith(told.slice(0, -1)) : said === told;
+};
 function workingLine({ program, doing } = {}) {
   const known = !!program && typeof program === 'object';
-  const said = known && program.state === 'working' ? oneLine(program.msg) : '';
-  const task = said || (!known || program.state === 'working' ? oneLine(doing) : '');
+  if (known && program.state !== 'working') return WORKING_PLAIN;
+  const now = oneLine(doing);
+  const said = known ? oneLine(program.msg) : '';
+  const task = said ? (describes(said, now) ? said : '') : now;
   return task ? `${WORKING_HEAD} · ${task}` : WORKING_PLAIN;
 }
 

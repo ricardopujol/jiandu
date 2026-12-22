@@ -2,8 +2,9 @@
 /**
  * #206: the chat view's "Claude is working" line says what the turn is doing (R4, and R5/R6 of DESIGN_ROUND_2026-12-22 after PR #295's review).
  *
- *   app/chat-display.js workingLine({ program, doing })  picks the text: the CLI's own status (OSC 7501) when it is working and says
- *                                                         something, else the tool running now, else the plain line
+ *   app/chat-display.js workingLine({ program, doing })  picks the text: the CLI's own status (OSC 7501) only when it is the running
+ *                                                         shown call's description (Dexter r2 O1), the running call when the CLI
+ *                                                         says nothing, else the plain line
  *   host/chat-feed.js toolShortForm(name, input)          a shown tool's short form: its name and what the model wrote about the call
  *   host/chat-feed.js doing() / note(event)               the shown tool running now (null when none), and the frame a hook event sends
  *
@@ -22,8 +23,48 @@ const working = (msg) => ({ state: 'working', kind: null, msg, progress: null })
 
 // --- the picker --------------------------------------------------------------------------------------------------------------
 
-test('the CLI\'s own status comes first when it is working and says something', () => {
-  assert.strictEqual(workingLine({ program: working('Running the tests'), doing: 'Bash: Run it' }), 'Claude is working · Running the tests');
+test('the CLI\'s own status is shown when it is the description of the shown call running now', () => {
+  assert.strictEqual(workingLine({ program: working('Run the tests'), doing: 'Bash: Run the tests' }), 'Claude is working · Run the tests');
+  assert.strictEqual(workingLine({ program: working('Explore the repo'), doing: 'Agent: Explore the repo' }), 'Claude is working · Explore the repo');
+  // a description longer than the host's cut: `doing` ends in "…", the CLI's msg carries the whole of it
+  const long = 'Check every file in the tree for the old name and list the ones that still use it, then count them by folder please';
+  const cut = toolShortForm('Bash', { description: long + ' and again' });
+  assert.ok(cut.endsWith('…'), cut);
+  assert.strictEqual(workingLine({ program: working(long + ' and again'), doing: cut }), `Claude is working · ${long} and again`);
+});
+
+test('Dexter r2 O1 (measured): a CLI msg that is not the running call\'s description gives the plain line', () => {
+  // each msg is what verify/probe-osc-7501.js partC recorded from the real CLI (claude-opus-5-6), markers kept
+  // a Grep call: the msg carries the pattern; Grep is never a shown call
+  assert.strictEqual(workingLine({ program: working('Searching for probe7501grepmarker'), doing: null }), WORKING_PLAIN);
+  // a Bash call with no description: the msg carries the command; the hook side knows only "Bash"
+  assert.strictEqual(workingLine({ program: working('Running echo probe7501nodesc'), doing: 'Bash' }), WORKING_PLAIN);
+  // after the call's PostToolUse the msg stays for seconds: stale
+  assert.strictEqual(workingLine({ program: working('Printing a marker word to the terminal'), doing: null }), WORKING_PLAIN);
+  // a turn that ran no tool: text about earlier work, with a path
+  assert.strictEqual(workingLine({ program: working('Editing ~\\VibeCode\\x\\CURRENT-feat.md'), doing: null }), WORKING_PLAIN);
+  // the msg of one call while another, shown call runs
+  assert.strictEqual(workingLine({ program: working('Running rm -rf build'), doing: 'Bash: Delete the build folder' }), WORKING_PLAIN);
+  // a msg that only starts like the description, when the description was not cut
+  assert.strictEqual(workingLine({ program: working('Run the tests --token=abc'), doing: 'Bash: Run the tests' }), WORKING_PLAIN);
+});
+
+test('property: a CLI msg reaches the line only when it is the running call\'s description', () => {
+  fc.assert(fc.property(fc.string(), fc.oneof(fc.constant(null), fc.string()), (msg, doing) => {
+    const line = workingLine({ program: working(msg), doing });
+    if (line === WORKING_PLAIN) return true;
+    const task = line.slice('Claude is working · '.length);
+    if (typeof doing !== 'string') return false;
+    // either the msg was blank and `doing` itself is shown, or the msg is `doing`'s description (whole, or past the host's cut)
+    const d = doing.replace(/\s+/g, ' ').trim();
+    const told = d.includes(': ') ? d.slice(d.indexOf(': ') + 2) : null;
+    return task === d || (told !== null && (task === told || (told.endsWith('…') && task.startsWith(told.slice(0, -1)))));
+  }), { numRuns: 500 });
+  // generated msgs almost never equal the description, so pin the agreeing case with generated text too
+  fc.assert(fc.property(fc.string().filter(s => s.trim() !== '' && !s.includes('…')), (desc) => {
+    const one = desc.replace(/\s+/g, ' ').trim();
+    return workingLine({ program: working(desc), doing: `Bash: ${one}` }) === `Claude is working · ${one}`;
+  }));
 });
 
 test('with no word from the CLI, the tool running now', () => {
@@ -45,13 +86,13 @@ test('R5 / Dexter 3: a CLI status that is known and not "working" names no tool 
 });
 
 test('the text is one line: newlines and runs of spaces become one space; blank counts as absent', () => {
-  assert.strictEqual(workingLine({ program: working('  Building\n\nthe\tapp  '), doing: null }), 'Claude is working · Building the app');
+  assert.strictEqual(workingLine({ program: working('  Building\n\nthe\tapp  '), doing: 'Bash: Building the app' }), 'Claude is working · Building the app');
   assert.strictEqual(workingLine({ program: working(' \n '), doing: '  ' }), WORKING_PLAIN);
 });
 
 test('Dexter 5: a status cut mid-character upstream leaves no half character on the line', () => {
   const { clean } = require('../app/program-status-display');
-  const line = workingLine({ program: clean({ state: 'working', msg: 'x'.repeat(299) + '😀' }) });
+  const line = workingLine({ program: clean({ state: 'working', msg: 'x'.repeat(299) + '😀' }), doing: toolShortForm('Bash', { description: 'x'.repeat(299) + '😀' }) });
   assert.doesNotMatch(line, /[\uD800-\uDBFF]$/);
   assert.ok(line.endsWith('x'));
   assert.strictEqual(workingLine({ doing: '\uDC00Bash' }), 'Claude is working · Bash', 'a lone low surrogate too');
