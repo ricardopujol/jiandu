@@ -9,12 +9,18 @@
  *       - Read: `file_path` -> that file, but only while the run has written nothing (the last edit wins over a later read).
  *       - Anything else (Bash, Grep, Glob, a SendMessage ...) keeps the previous file. A Bash command is never parsed for a path.
  *       Only an absolute path counts: a relative one would resolve against the host, not the agent (host/agent-occupancy.js).
- *   shownFile(abs, root) -> string | null    PURE. Repo-relative, with forward slashes, when inside `root`; else the full path.
- *       No disk call: a path spelled through a junction is shown in full rather than guessed into the repo.
- *   createAgentFiles({ max }) -> { note(ev) -> names[], fileOf(agent), fileFor(agentId), size() }
- *       One entry per RUN (agent_id), so two runs of one name each keep their own (#142 b instance cards). The name's file is the
- *       run whose file changed last. A run's SubagentStop takes its file away (a sleeping card shows no stale file), SessionEnd
- *       takes all. `note` returns the names whose shown file changed, so the host redraws only those cards. Bounded by `max`.
+ *   shownFile(abs, roots) -> string | null    PURE. Repo-relative, with forward slashes, inside the first of `roots` that holds it
+ *       (the host passes its folder AS SPELLED and AS THE DISK NAMES IT: the `C:\Users\ricar` junction, PR #294 Miguel 4); else the
+ *       full path. Inside means by path SEGMENT: a top-level `..cache` folder is inside (PR #294 Dexter 6).
+ *   createAgentFiles({ max }) -> { note(ev, runOf), fileFor(agentId, live), fileOf(name, live), prune(live), size() }
+ *       ONE LIFETIME, THE MOOD MACHINE'S (PR #294 Dexter 1 / Miguel 2). An entry belongs to one RUN: `runOf(agent_id)` is the mood
+ *       machine's live run for that id ({ id, name }: host/mood-machine.js invocations()), asked AFTER the machine has seen the
+ *       event, so the binding is made. `live` is that same list at read time. An entry counts only while the run it was written for
+ *       is in `live` with the same run id: a run the machine ended by ANY path (SubagentStop, the Agent call's `completed` result, an
+ *       interrupt, a reap, SessionEnd) shows no file at once, and a run that comes back on the same agent_id starts with none.
+ *       The NAME is the machine's binding (`inv.name`, the card's name), never the hook's `agent_type`, which is unmeasured for a
+ *       teammate (PR #294 Dexter 3 / Miguel 11). The name's file is the run of that name whose file changed last. `note` returns
+ *       the name whose shown file changed (the host redraws that card), else null. Bounded by `max`; `prune(live)` drops the dead.
  *
  * Absent is null everywhere: never "undefined", never a guess.
  */
@@ -42,64 +48,67 @@ function pickFile(prev, tool, input) {
   return before;
 }
 
-function shownFile(abs, root) {
-  if (absPath(abs) === null) return null;
-  if (absPath(root) === null) return abs;
+function relInside(abs, root) {
   const rel = path.relative(root, abs);
-  if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) return abs;
+  if (rel === '' || rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel)) return null;
   return rel.split(path.sep).join('/');
 }
 
+function shownFile(abs, roots) {
+  if (absPath(abs) === null) return null;
+  for (const root of Array.isArray(roots) ? roots : [roots]) {
+    if (absPath(root) === null) continue;
+    const rel = relInside(abs, root);
+    if (rel !== null) return rel;
+  }
+  return abs;
+}
+
+const liveRun = (live, agentId, run) => Array.isArray(live) && live.some((i) => i && i.agentId === agentId && i.id === run);
+
 function createAgentFiles({ max = MAX_RUNS } = {}) {
   const cap = Number.isInteger(max) && max > 0 ? max : MAX_RUNS;
-  const runs = new Map();          // agent_id -> { agent, file: { path, wrote }, seq }
+  const runs = new Map();          // agent_id -> { run, name, file: { path, wrote }, seq }
   let seq = 0;
 
-  function note(ev) {
-    if (!ev || typeof ev !== 'object') return [];
+  function note(ev, runOf) {
+    if (!ev || typeof ev !== 'object' || ev.event !== 'PreToolUse' || typeof runOf !== 'function') return null;
     const p = ev.payload && typeof ev.payload === 'object' ? ev.payload : null;
-    if (!p) return [];
-    if (ev.event === 'SessionEnd') {
-      const names = [...new Set([...runs.values()].map((r) => r.agent))];
-      runs.clear();
-      return names;
-    }
+    if (!p) return null;
     const id = typeof p.agent_id === 'string' && SAFE_ID.test(p.agent_id) ? p.agent_id : null;
-    if (id === null) return [];
-    if (ev.event === 'SubagentStop') {
-      const had = runs.get(id);
-      if (!had) return [];
-      runs.delete(id);
-      return [had.agent];
-    }
-    if (ev.event !== 'PreToolUse') return [];
-    const agent = typeof p.agent_type === 'string' && p.agent_type !== '' ? p.agent_type : null;
-    if (agent === null) return [];
-    const had = runs.get(id);
+    if (id === null) return null;
+    const r = runOf(id);
+    if (!r || typeof r.name !== 'string' || r.name === '' || r.id === undefined || r.id === null) return null;
+    const old = runs.get(id);
+    const had = old && old.run === r.id ? old : null;     // the same agent_id on a NEW run (a resume) starts with no file
     const next = pickFile(had ? had.file : null, p.tool_name, p.tool_input);
-    if (next === null || (had && next === had.file)) return [];
+    if (next === null || (had && next === had.file)) return null;
     const moved = !had || had.file.path !== next.path;
-    runs.set(id, { agent, file: next, seq: moved || !had ? ++seq : had.seq });
+    runs.set(id, { run: r.id, name: r.name, file: next, seq: moved ? ++seq : had.seq });
     while (runs.size > cap) {
       let oldest = null;
-      for (const [k, r] of runs) if (oldest === null || r.seq < runs.get(oldest).seq) oldest = k;
+      for (const [k, e] of runs) if (oldest === null || e.seq < runs.get(oldest).seq) oldest = k;
       runs.delete(oldest);
     }
-    return moved ? [agent] : [];
+    return moved ? r.name : null;
   }
 
-  function fileOf(agent) {
+  function fileFor(agentId, live) {
+    const e = typeof agentId === 'string' ? runs.get(agentId) : undefined;
+    return e && liveRun(live, agentId, e.run) ? e.file.path : null;
+  }
+
+  function fileOf(name, live) {
     let best = null;
-    for (const r of runs.values()) if (r.agent === agent && (best === null || r.seq > best.seq)) best = r;
+    for (const [k, e] of runs) if (e.name === name && liveRun(live, k, e.run) && (best === null || e.seq > best.seq)) best = e;
     return best ? best.file.path : null;
   }
 
-  function fileFor(agentId) {
-    const r = typeof agentId === 'string' ? runs.get(agentId) : undefined;
-    return r ? r.file.path : null;
+  function prune(live) {
+    for (const [k, e] of runs) if (!liveRun(live, k, e.run)) runs.delete(k);
   }
 
-  return { note, fileOf, fileFor, size: () => runs.size };
+  return { note, fileFor, fileOf, prune, size: () => runs.size };
 }
 
 module.exports = { pickFile, shownFile, createAgentFiles, MAX_RUNS };

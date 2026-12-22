@@ -2,13 +2,14 @@
 /**
  * BACKLOG #200 (G3): which file an agent works on. host/agent-file.js picks it from the hook events the host already gets.
  * Rule (Claude's call, design round 2026-12-22): the last Edit/Write target, else the last Read; a Bash call (or any other tool)
- * keeps the previous file. Absent is null, never a guess.
+ * keeps the previous file. Absent is null, never a guess. The run's lifetime and its name are the mood machine's (PR #294 Dexter 1, 3).
  */
 const test = require('node:test');
 const assert = require('node:assert');
 const path = require('path');
 const fc = require('fast-check');
 const { pickFile, shownFile, createAgentFiles, MAX_RUNS } = require('../host/agent-file');
+const { createMoodMachine } = require('../host/mood-machine');
 
 const ROOT = path.resolve('/repo');
 const at = (...p) => path.join(ROOT, ...p);
@@ -55,101 +56,211 @@ test('shownFile: repo-relative with forward slashes inside the root, the full pa
   for (const bad of [null, undefined, '', 5, {}]) assert.strictEqual(shownFile(bad, ROOT), null);
 });
 
+test('shownFile (PR #294 Dexter 6): a top-level folder whose name starts with ".." is inside', () => {
+  assert.strictEqual(shownFile(at('..cache', 'a.js'), ROOT), '..cache/a.js');
+  assert.strictEqual(shownFile(at('..', 'up.js'), ROOT), path.resolve('/up.js'), 'the parent is still outside');
+});
+
+test('shownFile (PR #294 Miguel 4): the first of several roots that holds the file wins (a folder spelled two ways)', () => {
+  const real = path.resolve('/Users/Ricardo Pujol/p/dev');
+  const link = path.resolve('/Users/ricar/p/dev');
+  assert.strictEqual(shownFile(path.join(real, 'app', 'a.js'), [link, real]), 'app/a.js', 'the CLI spells it the real way');
+  assert.strictEqual(shownFile(path.join(link, 'app', 'a.js'), [link, real]), 'app/a.js', 'the CLI spells it through the junction');
+  assert.strictEqual(shownFile(OUT, [link, real]), OUT);
+  assert.strictEqual(shownFile(path.join(link, 'a.js'), [null, '', link]), 'a.js', 'a missing root is skipped');
+});
+
+// A fake mood machine's live runs: [{ id, agentId, name }], as invocations() gives them.
+function fakeLive() {
+  const live = [];
+  let serial = 0;
+  return {
+    live,
+    start: (agentId, name) => { const run = { id: ++serial, agentId, name }; live.push(run); return run; },
+    end: (agentId) => { const k = live.findIndex(r => r.agentId === agentId); if (k !== -1) live.splice(k, 1); },
+    runOf: (agentId) => { const r = live.find(x => x.agentId === agentId); return r ? { id: r.id, name: r.name } : null; },
+  };
+}
 const pre = (agentId, agentType, tool, input) => ({ event: 'PreToolUse', payload: { agent_id: agentId, agent_type: agentType, tool_name: tool, tool_input: input } });
 
 test('the tracker: a run\'s file is its name\'s file; a change names the agent, a same-file call names nobody', () => {
   const t = createAgentFiles();
-  assert.deepStrictEqual(t.note(pre('a1', 'dexter', 'Read', { file_path: at('a.js') })), ['dexter']);
-  assert.strictEqual(t.fileOf('dexter'), at('a.js'));
-  assert.strictEqual(t.fileFor('a1'), at('a.js'));
-  assert.deepStrictEqual(t.note(pre('a1', 'dexter', 'Read', { file_path: at('a.js') })), []);
-  assert.deepStrictEqual(t.note(pre('a1', 'dexter', 'Bash', { command: 'npm test' })), []);
-  assert.strictEqual(t.fileOf('dexter'), at('a.js'), 'Bash keeps it');
-  assert.deepStrictEqual(t.note(pre('a1', 'dexter', 'Edit', { file_path: at('a.js') })), [], 'the same path, now a write: nothing to redraw');
-  assert.deepStrictEqual(t.note(pre('a1', 'dexter', 'Read', { file_path: at('b.js') })), [], 'a read after a write changes nothing');
-  assert.strictEqual(t.fileOf('dexter'), at('a.js'));
-  assert.strictEqual(t.fileOf('miguel'), null);
-  assert.strictEqual(t.fileFor('nope'), null);
+  const L = fakeLive();
+  L.start('a1', 'dexter');
+  assert.strictEqual(t.note(pre('a1', 'dexter', 'Read', { file_path: at('a.js') }), L.runOf), 'dexter');
+  assert.strictEqual(t.fileOf('dexter', L.live), at('a.js'));
+  assert.strictEqual(t.fileFor('a1', L.live), at('a.js'));
+  assert.strictEqual(t.note(pre('a1', 'dexter', 'Read', { file_path: at('a.js') }), L.runOf), null);
+  assert.strictEqual(t.note(pre('a1', 'dexter', 'Bash', { command: 'npm test' }), L.runOf), null);
+  assert.strictEqual(t.note(pre('a1', 'dexter', 'Edit', { file_path: at('a.js') }), L.runOf), null, 'the same path, now a write');
+  assert.strictEqual(t.note(pre('a1', 'dexter', 'Read', { file_path: at('b.js') }), L.runOf), null, 'a read after a write changes nothing');
+  assert.strictEqual(t.fileOf('dexter', L.live), at('a.js'));
+  assert.strictEqual(t.fileOf('miguel', L.live), null);
+  assert.strictEqual(t.fileFor('nope', L.live), null);
 });
 
-test('the tracker: the main session\'s own call (no agent_id) and a nameless one touch no card', () => {
+test('the tracker: the main session\'s own call, a run the machine does not know, and junk touch no card', () => {
   const t = createAgentFiles();
-  assert.deepStrictEqual(t.note({ event: 'PreToolUse', payload: { tool_name: 'Edit', tool_input: { file_path: at('a.js') } } }), []);
-  assert.deepStrictEqual(t.note(pre('a1', '', 'Edit', { file_path: at('a.js') })), []);
-  assert.deepStrictEqual(t.note(pre('a/../x', 'dexter', 'Edit', { file_path: at('a.js') })), [], 'an id of a strange shape is nobody');
-  for (const ev of [null, undefined, {}, { event: 'PreToolUse' }, { event: 'PreToolUse', payload: 'x' }]) assert.deepStrictEqual(t.note(ev), []);
-  assert.strictEqual(t.fileOf('dexter'), null);
+  const L = fakeLive();
+  assert.strictEqual(t.note({ event: 'PreToolUse', payload: { tool_name: 'Edit', tool_input: { file_path: at('a.js') } } }, L.runOf), null);
+  assert.strictEqual(t.note(pre('a1', 'dexter', 'Edit', { file_path: at('a.js') }), L.runOf), null, 'not a live run of the machine');
+  L.start('a/../x', 'dexter');
+  assert.strictEqual(t.note(pre('a/../x', 'dexter', 'Edit', { file_path: at('a.js') }), L.runOf), null, 'an id of a strange shape is nobody');
+  for (const ev of [null, undefined, {}, { event: 'PreToolUse' }, { event: 'PreToolUse', payload: 'x' }, { event: 'SubagentStop', payload: {} }]) {
+    assert.strictEqual(t.note(ev, L.runOf), null);
+  }
+  assert.strictEqual(t.note(pre('a1', 'dexter', 'Edit', { file_path: at('a.js') }), undefined), null, 'no machine to ask: nothing');
+  assert.strictEqual(t.size(), 0);
 });
 
 test('the tracker: two runs of one name, the newest change is the name\'s; each run keeps its own', () => {
   const t = createAgentFiles();
-  t.note(pre('a1', 'builder', 'Edit', { file_path: at('one.js') }));
-  t.note(pre('a2', 'builder', 'Read', { file_path: at('two.js') }));
-  assert.strictEqual(t.fileOf('builder'), at('two.js'));
-  assert.strictEqual(t.fileFor('a1'), at('one.js'));
-  assert.strictEqual(t.fileFor('a2'), at('two.js'));
-  t.note(pre('a1', 'builder', 'Edit', { file_path: at('three.js') }));
-  assert.strictEqual(t.fileOf('builder'), at('three.js'));
+  const L = fakeLive();
+  L.start('a1', 'builder');
+  L.start('a2', 'builder');
+  t.note(pre('a1', 'builder', 'Edit', { file_path: at('one.js') }), L.runOf);
+  t.note(pre('a2', 'builder', 'Read', { file_path: at('two.js') }), L.runOf);
+  assert.strictEqual(t.fileOf('builder', L.live), at('two.js'));
+  assert.strictEqual(t.fileFor('a1', L.live), at('one.js'));
+  t.note(pre('a1', 'builder', 'Edit', { file_path: at('three.js') }), L.runOf);
+  assert.strictEqual(t.fileOf('builder', L.live), at('three.js'));
+  L.end('a1');
+  assert.strictEqual(t.fileOf('builder', L.live), at('two.js'), 'the run that ended takes its file; the live one\'s shows');
 });
 
-test('the tracker: a run that stops takes its file with it; SessionEnd clears every one', () => {
+test('the tracker: a run the machine ended shows no file at once; the same agent_id on a NEW run starts with none', () => {
   const t = createAgentFiles();
-  t.note(pre('a1', 'dexter', 'Edit', { file_path: at('a.js') }));
-  t.note(pre('a2', 'miguel', 'Read', { file_path: at('b.js') }));
-  assert.deepStrictEqual(t.note({ event: 'SubagentStop', payload: { agent_id: 'a1', agent_type: 'dexter' } }), ['dexter']);
-  assert.strictEqual(t.fileOf('dexter'), null);
-  assert.deepStrictEqual(t.note({ event: 'SubagentStop', payload: { agent_id: 'a1', agent_type: 'dexter' } }), [], 'twice is nothing');
-  t.note(pre('a3', 'dexter', 'Read', { file_path: at('c.js') }));
-  assert.deepStrictEqual(t.note({ event: 'SessionEnd', payload: {} }).sort(), ['dexter', 'miguel']);
-  assert.strictEqual(t.fileOf('dexter'), null);
-  assert.strictEqual(t.fileOf('miguel'), null);
+  const L = fakeLive();
+  L.start('a1', 'dexter');
+  t.note(pre('a1', 'dexter', 'Edit', { file_path: at('a.js') }), L.runOf);
+  L.end('a1');
+  assert.strictEqual(t.fileOf('dexter', L.live), null);
+  assert.strictEqual(t.fileFor('a1', L.live), null);
+  L.start('a1', 'dexter');                     // a resume: the CLI runs it again on its old id
+  assert.strictEqual(t.fileOf('dexter', L.live), null, 'the old run\'s file is not the new run\'s');
+  assert.strictEqual(t.note(pre('a1', 'dexter', 'Read', { file_path: at('a.js') }), L.runOf), 'dexter', 'its own first call shows');
+  assert.strictEqual(t.fileOf('dexter', L.live), at('a.js'));
+});
+
+test('the tracker: prune drops the runs that are not live, and nothing else', () => {
+  const t = createAgentFiles();
+  const L = fakeLive();
+  L.start('a1', 'dexter');
+  L.start('a2', 'miguel');
+  t.note(pre('a1', 'dexter', 'Edit', { file_path: at('a.js') }), L.runOf);
+  t.note(pre('a2', 'miguel', 'Edit', { file_path: at('b.js') }), L.runOf);
+  L.end('a1');
+  t.prune(L.live);
+  assert.strictEqual(t.size(), 1);
+  assert.strictEqual(t.fileOf('miguel', L.live), at('b.js'));
+});
+
+test('the tracker (PR #294 Miguel 10): past the bound, the run whose file changed LONGEST ago goes first', () => {
+  const t = createAgentFiles({ max: 2 });
+  const L = fakeLive();
+  for (const id of ['a1', 'a2', 'a3']) L.start(id, 'n' + id);
+  t.note(pre('a1', 'x', 'Edit', { file_path: at('1.js') }), L.runOf);
+  t.note(pre('a2', 'x', 'Edit', { file_path: at('2.js') }), L.runOf);
+  t.note(pre('a1', 'x', 'Edit', { file_path: at('1b.js') }), L.runOf);   // a1 is now the newer
+  t.note(pre('a3', 'x', 'Edit', { file_path: at('3.js') }), L.runOf);
+  assert.strictEqual(t.size(), 2);
+  assert.deepStrictEqual(['a1', 'a2', 'a3'].map(id => t.fileFor(id, L.live)), [at('1b.js'), null, at('3.js')]);
 });
 
 test('the tracker: an agent named like an Object prototype key is just a name', () => {
   const t = createAgentFiles();
-  assert.strictEqual(t.fileOf('__proto__'), null);
-  assert.strictEqual(t.fileOf('toString'), null);
-  t.note(pre('a1', '__proto__', 'Read', { file_path: at('a.js') }));
-  assert.strictEqual(t.fileOf('__proto__'), at('a.js'));
+  const L = fakeLive();
+  assert.strictEqual(t.fileOf('__proto__', L.live), null);
+  L.start('a1', '__proto__');
+  t.note(pre('a1', '__proto__', 'Read', { file_path: at('a.js') }), L.runOf);
+  assert.strictEqual(t.fileOf('__proto__', L.live), at('a.js'));
 });
 
-test('property: the tracker stays bounded, and every name it answers for got that path from one of its own runs', () => {
-  const ids = fc.constantFrom('a1', 'a2', 'a3', 'a4', 'a5', 'a6');
-  const names = fc.constantFrom('dexter', 'miguel', 'builder');
-  const tools = fc.constantFrom('Read', 'Edit', 'Write', 'Bash', 'Grep');
-  const files = fc.constantFrom('a.js', 'b.js', 'c.js', 'rel.js');
-  const ev = fc.oneof(
-    fc.record({ kind: fc.constant('pre'), id: ids, name: names, tool: tools, file: files, abs: fc.boolean() }),
-    fc.record({ kind: fc.constant('stop'), id: ids, name: names }),
-    fc.record({ kind: fc.constant('end') }),
+// The real mood machine, wired as host/host.js wires it: the machine sees the event first, then the tracker asks it.
+function wired() {
+  const m = createMoodMachine({ now: () => 1_000_000 });
+  const t = createAgentFiles();
+  const runOf = (agentId) => { const i = m.invocations().find(x => x.agentId === agentId); return i ? { id: i.id, name: i.name } : null; };
+  const send = (event, payload) => { const ev = { event, payload }; m.handle(ev); return t.note(ev, runOf); };
+  return { m, t, send, fileOf: (name) => t.fileOf(name, m.invocations()) };
+}
+
+test('PR #294 Dexter 1: a run that ends through the Agent call\'s `completed` result, with NO SubagentStop, shows no file', () => {
+  const w = wired();
+  w.send('PreToolUse', { tool_name: 'Agent', tool_use_id: 'toolu_1', tool_input: { subagent_type: 'dexter' } });
+  assert.strictEqual(w.send('PreToolUse', { tool_name: 'Edit', tool_use_id: 'e1', tool_input: { file_path: at('app', 'x.js') }, agent_id: 'a1', agent_type: 'dexter' }), 'dexter');
+  assert.strictEqual(w.fileOf('dexter'), at('app', 'x.js'));
+  w.send('PostToolUse', { tool_name: 'Agent', tool_use_id: 'toolu_1', tool_input: { subagent_type: 'dexter' }, tool_response: { status: 'completed', agentId: 'a1' } });
+  assert.notStrictEqual(w.m.stateOf('dexter'), 'working', 'the machine ended the run');
+  assert.strictEqual(w.fileOf('dexter'), null, 'the finished card shows no file');
+  // the next run of the name: no file until its own first file call
+  w.send('PreToolUse', { tool_name: 'Agent', tool_use_id: 'toolu_2', tool_input: { subagent_type: 'dexter' } });
+  w.send('PreToolUse', { tool_name: 'Bash', tool_use_id: 'b2', tool_input: { command: 'ls' }, agent_id: 'a2', agent_type: 'dexter' });
+  assert.strictEqual(w.fileOf('dexter'), null);
+  w.send('PreToolUse', { tool_name: 'Read', tool_use_id: 'r2', tool_input: { file_path: at('app', 'y.js') }, agent_id: 'a2', agent_type: 'dexter' });
+  assert.strictEqual(w.fileOf('dexter'), at('app', 'y.js'));
+});
+
+test('PR #294 Dexter 1: an interrupted spawn and SessionEnd end the file with the run', () => {
+  const w = wired();
+  w.send('PreToolUse', { tool_name: 'Agent', tool_use_id: 'toolu_1', tool_input: { subagent_type: 'dexter' } });
+  w.send('PreToolUse', { tool_name: 'Edit', tool_use_id: 'e1', tool_input: { file_path: at('x.js') }, agent_id: 'a1', agent_type: 'dexter' });
+  w.send('PostToolUseFailure', { tool_name: 'Agent', tool_use_id: 'toolu_1', is_interrupt: true });
+  assert.strictEqual(w.fileOf('dexter'), null);
+  w.send('PreToolUse', { tool_name: 'Agent', tool_use_id: 'toolu_2', tool_input: { subagent_type: 'miguel' } });
+  w.send('PreToolUse', { tool_name: 'Edit', tool_use_id: 'e2', tool_input: { file_path: at('y.js') }, agent_id: 'a2', agent_type: 'miguel' });
+  assert.strictEqual(w.fileOf('miguel'), at('y.js'));
+  w.send('SessionEnd', {});
+  assert.strictEqual(w.fileOf('miguel'), null);
+});
+
+test('PR #294 Dexter 3: a teammate\'s file is on the card it was spawned as, whatever its hooks call it', () => {
+  const w = wired();
+  w.send('PreToolUse', { tool_name: 'Agent', tool_use_id: 'toolu_m', tool_input: { subagent_type: 'mutation-tester', name: 'mortimer-release' } });
+  w.send('PostToolUse', { tool_name: 'Agent', tool_use_id: 'toolu_m', tool_input: { subagent_type: 'mutation-tester', name: 'mortimer-release' },
+    tool_response: { status: 'teammate_spawned', agent_id: 'mortimer-release@team', name: 'mortimer-release' } });
+  const name = w.send('PreToolUse', { tool_name: 'Edit', tool_use_id: 'e1', tool_input: { file_path: at('a.js') },
+    agent_id: 'amortimer-release-5a5bc27d7582b9b2', agent_type: 'mortimer-release' });
+  assert.strictEqual(name, 'mutation-tester');
+  assert.strictEqual(w.fileOf('mutation-tester'), at('a.js'));
+  assert.strictEqual(w.fileOf('mortimer-release'), null);
+});
+
+test('property: with SubagentStops dropped at random, a name\'s file only ever comes from a run the machine still lists', () => {
+  const names = ['dexter', 'miguel'];
+  const step = fc.oneof(
+    fc.record({ k: fc.constant('spawn'), name: fc.constantFrom(...names) }),
+    fc.record({ k: fc.constant('file'), run: fc.nat(5), tool: fc.constantFrom('Read', 'Edit', 'Bash'), f: fc.constantFrom('a.js', 'b.js') }),
+    fc.record({ k: fc.constant('done'), run: fc.nat(5), stop: fc.boolean() }),
+    fc.record({ k: fc.constant('end') }),
   );
-  fc.assert(fc.property(fc.array(ev, { maxLength: 60 }), fc.integer({ min: 1, max: 4 }), (evs, max) => {
-    const t = createAgentFiles({ max });
-    const nameOfRun = new Map();
-    const given = new Map();     // name -> every path any of its runs was handed
-    for (const e of evs) {
-      if (e.kind === 'pre') {
-        if (nameOfRun.has(e.id) && nameOfRun.get(e.id) !== e.name) continue;   // one run, one name (as the CLI does)
-        nameOfRun.set(e.id, e.name);
-        const file = e.abs ? at(e.file) : e.file;
-        t.note(pre(e.id, e.name, e.tool, { file_path: file }));
-        if (e.abs && ['Read', 'Edit', 'Write'].includes(e.tool)) (given.get(e.name) || given.set(e.name, new Set()).get(e.name)).add(file);
-      } else if (e.kind === 'stop') {
-        t.note({ event: 'SubagentStop', payload: { agent_id: e.id, agent_type: e.name } });
-        nameOfRun.delete(e.id);
-      } else {
-        t.note({ event: 'SessionEnd', payload: {} });
-        nameOfRun.clear();
+  fc.assert(fc.property(fc.array(step, { maxLength: 40 }), (steps) => {
+    const w = wired();
+    const runs = [];        // [{ key, id, name }]
+    let n = 0;
+    for (const s of steps) {
+      if (s.k === 'spawn') {
+        const key = 'toolu_' + (++n);
+        runs.push({ key, id: 'a' + n, name: s.name });
+        w.send('PreToolUse', { tool_name: 'Agent', tool_use_id: key, tool_input: { subagent_type: s.name } });
+      } else if (s.k === 'file' && runs[s.run]) {
+        const r = runs[s.run];
+        w.send('PreToolUse', { tool_name: s.tool, tool_use_id: 't' + (++n), tool_input: { file_path: at(s.f), command: 'x' }, agent_id: r.id, agent_type: r.name });
+      } else if (s.k === 'done' && runs[s.run]) {
+        const r = runs[s.run];
+        if (s.stop) w.send('SubagentStop', { agent_id: r.id, agent_type: r.name });
+        w.send('PostToolUse', { tool_name: 'Agent', tool_use_id: r.key, tool_input: { subagent_type: r.name }, tool_response: { status: 'completed', agentId: r.id } });
+      } else if (s.k === 'end') {
+        w.send('SessionEnd', {});
       }
-      if (t.size() > max) return false;
-      for (const n of ['dexter', 'miguel', 'builder']) {
-        const f = t.fileOf(n);
-        if (f !== null && !(given.get(n) && given.get(n).has(f))) return false;
-        if (f !== null && !path.isAbsolute(f)) return false;
+      const live = w.m.invocations();
+      for (const name of names) {
+        const f = w.fileOf(name);
+        if (f !== null && !live.some(i => i.name === name && w.t.fileFor(i.agentId, live) === f)) return false;
       }
     }
     return true;
-  }), { numRuns: 300 });
+  }), { numRuns: 200 });
 });
 
 test('MAX_RUNS is a sane default bound', () => {

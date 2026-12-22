@@ -879,6 +879,17 @@ test('loaded as plain scripts in one scope, setting-reader.js and dock-probe.js 
   assert.strictEqual(ctx.__dockProbe, undefined, 'loading the driver installs nothing: renderer.js calls install() on a ?probe=1 page');
 });
 
+test('PR #294: host.js feeds the file tracker AFTER the mood machine, with the machine\'s runs, and sends one frame per agent per tick', () => {
+  const host = read('host/host.js');
+  assert.match(host, /if \(isOccupancyOnly\(ev\)\) \{ mood\.handle\(ev\); noteAgentFile\(ev\); return; \}/, 'Dexter 1/3: after the machine');
+  assert.match(host, /mood\.handle\(ev\);\s*noteAgentFile\(ev\);/);
+  assert.match(host, /const runOfAgent = \(agentId\) => \{ const i = mood\.invocations\(\)\.find\(x => x\.agentId === agentId\); return i \? \{ id: i\.id, name: i\.name \} : null; \};/);
+  assert.match(host, /fileRedraw\.add\(agent\);\s*if \(fileFlush\) return;\s*fileFlush = setImmediate\(/, 'Miguel 3: coalesced');
+  assert.match(host, /const FILE_ROOTS = \[CWD, realPathLoose\(path\.resolve\(CWD\)\)\];/, 'Miguel 4: both spellings of the folder');
+  assert.match(host, /agentFiles\.fileOf\(agent, live\)/);
+  assert.match(host, /agentFiles\.fileFor\(i\.agentId, live\)/);
+});
+
 test('app/agent-glance-display.js (#104, #101, #200) is an IIFE that publishes one global', () => {
   const src = read('app/agent-glance-display.js');
   assert.match(src, /^\(function \(root\) \{$/m);

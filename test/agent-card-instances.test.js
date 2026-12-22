@@ -58,7 +58,7 @@ test('the host puts each instance on the mood frame with its own portrait', () =
   assert.match(host, /const instances = mood\.instancesOf\(agent\);/);
   assert.match(host, /out\.instances = instances\.map\(\(i\) => \{\s*const card = \{ \.\.\.i, portrait: portraitOf\(agent, BG_WAIT_DETAILS\.has\(i\.detail\) \? i\.state : i\.detail, i\.state\) \};/);
   // BACKLOG #200: and each instance its own run's file, by its agent id (host/agent-file.js fileFor).
-  assert.match(host, /const own = fileShown\(agentFiles\.fileFor\(i\.agentId\)\);\s*if \(own\) card\.file = own;/);
+  assert.match(host, /const own = fileShown\(agentFiles\.fileFor\(i\.agentId, live\)\);\s*if \(own\) card\.file = own;/);
 });
 
 test('instanceRows (PR #294 Miguel 1 / Dexter 2): each instance card says its own run\'s "Now:", never the newest run\'s', () => {
