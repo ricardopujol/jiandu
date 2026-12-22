@@ -60,14 +60,42 @@ test('F3: a row tab keeps only its key, label, open flag and the status dot\'s i
     issue: { number: 4 }, phaseText: 'ending', startError: 'boom',
   });
   const [t] = focusRow([full]).tabs;
-  assert.deepStrictEqual(Object.keys(t).sort(), ['key', 'label', 'needsInput', 'open', 'program', 'started', 'working']);
-  assert.deepStrictEqual(t, { key: 'a', label: 'a', open: true, started: true, working: true, needsInput: false, program });
+  assert.deepStrictEqual(Object.keys(t).sort(), ['key', 'label', 'needsInput', 'open', 'program', 'working']);
+  assert.deepStrictEqual(t, { key: 'a', label: 'a', open: true, working: true, needsInput: false, program });
 });
 
 test('a label that is not a non-empty string reads as the key', () => {
   const [t] = focusRow([{ key: 'k', label: '' }]).tabs;
   assert.strictEqual(t.label, 'k');
-  assert.strictEqual(t.started, false, 'only a real true is started');
+});
+
+test('C13 (Miguel Y1): a lane whose side or shell tab needs you is kept before the overflow, as on the strip', () => {
+  for (const kind of ['side', 'shell']) {
+    const model = [
+      lane('dev', { isDev: true, selected: true }), lane('b'), lane('a'),
+      lane(`a#${kind}`, { [kind]: true, parentKey: 'a', needsInput: true }),
+    ];
+    const row = focusRow(model, 2);
+    assert.deepStrictEqual(row.tabs.map(t => t.key), ['dev', 'a'], kind);
+    assert.strictEqual(row.more, 1, kind);
+  }
+});
+
+test('C13: a companion with unread messages keeps its lane too (the strip\'s needsYou), without a needs-you dot', () => {
+  const model = [lane('dev', { isDev: true, selected: true }), lane('b'), lane('a'), lane('a#side', { side: true, parentKey: 'a', messages: 2 })];
+  const row = focusRow(model, 2);
+  assert.deepStrictEqual(row.tabs.map(t => t.key), ['dev', 'a']);
+  assert.notStrictEqual(row.tabs[1].needsInput, true, 'messages keep the lane; only needsInput lights the dot');
+});
+
+test('C13: a companion that needs input lights its lane\'s needs-you dot; its working does not', () => {
+  const asks = focusRow([lane('a', { needsInput: false }), lane('a#side', { side: true, parentKey: 'a', needsInput: true })]);
+  assert.strictEqual(asks.tabs[0].needsInput, true);
+  const works = focusRow([lane('a', { working: false }), lane('a#shell', { shell: true, parentKey: 'a', working: true })]);
+  assert.strictEqual(works.tabs[0].working, false);
+  assert.notStrictEqual(works.tabs[0].needsInput, true);
+  const other = focusRow([lane('a'), lane('b'), lane('b#side', { side: true, parentKey: 'b', needsInput: true })]);
+  assert.notStrictEqual(other.tabs[0].needsInput, true, 'another lane\'s companion lights only its own lane');
 });
 
 test('C7: past the capacity the rest are left out and counted; develop and the open tab always stay', () => {

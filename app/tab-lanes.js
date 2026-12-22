@@ -276,31 +276,43 @@ const FOCUS_MIN_TAB = 72;
 function focusCapacityFor(width) { return capacityFor(width, FOCUS_MIN_TAB); }
 
 /**
- * focusRow(stripEntries, capacity) -> { tabs: [{ key, label, open, started, working, needsInput, program }], more }
- * Focus mode's tab row (DESIGN_FOCUS_COLOUR_FRAME.md, picks F2 + F3, calls C6 + C7):
+ * focusRow(stripEntries, capacity) -> { tabs: [{ key, label, open, working, needsInput, program }], more }
+ * Focus mode's tab row (DESIGN_FOCUS_COLOUR_FRAME.md, picks F2 + F3, calls C6 + C7 + C13):
  *   F2  worktree tabs only, in the strip's order: a side or shell tab is never a row tab.
  *   F3  the status dot only: each row tab carries its key, label, whether it is open, and the dot's inputs
  *       (app/program-status-display.js stripDots), and nothing a pin, stripe, moon, envelope or tag could be drawn from.
  *   C6  the open tab is the selected one; a selected side or shell tab makes its worktree tab the open one.
  *   C7  past `capacity` the rest are left out; `more` counts them (lanes). Develop, the open tab, pinned lanes and tabs
  *       that need you stay, as on the strip (splitOverflow).
+ *   C13 a lane carries its side and shell tabs' need: a lane whose companion needs you (needsYou, the strip's keep rule) is
+ *       kept before the overflow, and a companion's needsInput lights the lane's needs-you dot (its working does not).
  */
 function focusRow(stripEntries, capacity) {
   const list = Array.isArray(stripEntries) ? stripEntries.filter(isEntry) : [];
   const sel = list.find(e => e.selected === true);
   const openKey = sel ? (isCompanion(sel) ? sel.parentKey : sel.key) : null;
-  // The open lane is "selected" for the overflow, so a lane open through its companion is kept like the selected tab.
-  const lanes = list.filter(e => !isCompanion(e)).map(e => ({ ...e, selected: openKey !== null && e.key === openKey }));
+  const companionsOf = (key) => list.filter(c => isCompanion(c) && c.parentKey === key);
+  const own = new Map();
+  // The open lane is "selected" for the overflow, so a lane open through its companion is kept like the selected tab. A lane
+  // whose companion needs you is must-keep for the overflow as on the strip, where the companion is in the lane's unit (C13).
+  const lanes = list.filter(e => !isCompanion(e)).map(e => {
+    own.set(e.key, e);
+    const kept = companionsOf(e.key).some(needsYou);
+    return { ...e, selected: openKey !== null && e.key === openKey, needsInput: kept ? true : e.needsInput };
+  });
   const { shown, hidden } = splitOverflow(lanes, capacity);
-  const tabs = shown.map(e => ({
-    key: e.key,
-    label: isString(e.label) && e.label !== '' ? e.label : e.key,
-    open: e.selected,
-    started: e.started === true,
-    working: e.working,
-    needsInput: e.needsInput,
-    program: e.program,
-  }));
+  const tabs = shown.map(e => {
+    const lane = own.get(e.key);
+    const asks = companionsOf(e.key).some(c => c.needsInput === true);
+    return {
+      key: e.key,
+      label: isString(e.label) && e.label !== '' ? e.label : e.key,
+      open: e.selected,
+      working: lane.working,
+      needsInput: asks ? true : lane.needsInput,
+      program: lane.program,
+    };
+  });
   return { tabs, more: hidden.length };
 }
 
