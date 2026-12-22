@@ -503,10 +503,12 @@ function start(doc, home, { loadStill: makeStill = loadStill } = {}) {
   for (const t of tabs) t.addEventListener('click', () => showTab(t.getAttribute('data-tab')));
   const tabRow = doc.getElementById('tabs');
   if (tabRow) {
+    // the WAI-ARIA tab row keys: the arrows move (and wrap), Home and End go to the first and the last tab (Miguel G5)
     tabRow.addEventListener('keydown', (e) => {
-      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
       const at = tabs.findIndex((t) => t.getAttribute('aria-selected') === 'true');
-      const next = tabs[(at + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length];
+      const to = { ArrowRight: at + 1, ArrowLeft: at + tabs.length - 1, Home: 0, End: tabs.length - 1 }[e.key];
+      if (typeof to !== 'number') return;
+      const next = tabs[to % tabs.length];
       if (!next) return;
       e.preventDefault();
       showTab(next.getAttribute('data-tab'));

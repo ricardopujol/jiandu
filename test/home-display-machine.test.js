@@ -109,3 +109,29 @@ test('a payload with no machine facts (an older main) leaves the switch off and 
   assert.strictEqual(p.doc.getElementById('pause-videos').disabled, true);
   assert.strictEqual(p.doc.getElementById('video-count').hidden, true);
 });
+
+test('the tab row keys (Miguel G5): arrows move and wrap, Home goes to the first tab, End to the last; each takes focus', () => {
+  const p = livePage();
+  const { doc } = p;
+  const row = doc.getElementById('tabs');
+  const key = (k) => {
+    const e = new p.dom.window.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true });
+    doc.activeElement.dispatchEvent(e);
+    return e.defaultPrevented;
+  };
+  const selected = () => doc.querySelector('#tabs [aria-selected="true"]').getAttribute('data-tab');
+  doc.querySelector('#tabs [data-tab="projects"]').focus();
+  assert.strictEqual(row.contains(doc.activeElement), true);
+  assert.strictEqual(key('End'), true);
+  assert.strictEqual(selected(), 'machine');
+  assert.strictEqual(doc.activeElement.getAttribute('data-tab'), 'machine');
+  assert.strictEqual(key('Home'), true);
+  assert.strictEqual(selected(), 'projects');
+  assert.strictEqual(doc.activeElement.getAttribute('data-tab'), 'projects');
+  assert.strictEqual(key('ArrowLeft'), true, 'wraps to the last');
+  assert.strictEqual(selected(), 'machine');
+  assert.strictEqual(key('ArrowRight'), true, 'wraps to the first');
+  assert.strictEqual(selected(), 'projects');
+  assert.strictEqual(key('a'), false, 'other keys are the page\'s');
+  assert.strictEqual(selected(), 'projects');
+});
