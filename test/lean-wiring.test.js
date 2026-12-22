@@ -163,7 +163,9 @@ test('Dexter N1: the host is told about lean ONLY when its hello lists the type 
 
 test('#226 L1 (replaces the 2026-10-09 focused-and-no-night rule): the video is fed lean itself, and the image layer has no lean still', () => {
   assert.match(RENDERER, /lean: leanOn,[^\n]*\n\s*\}/);
-  assert.doesNotMatch(RENDERER, /leanHeld|bgStillEl|bgImageHeld|bgStillToken/);
+  assert.doesNotMatch(RENDERER, /leanHeld|holdStill\(/);
+  // the image layer's still is the PAUSE's (#213 V4), never lean's: lean shows no picture at all
+  assert.match(RENDERER, /const imageHeldNow = \(url\) => bgMedia\.holdsImage\(backgroundPlaybackState\(\), leanDisplay\.mayAnimate\(url\)\);/);
   // lean on and off re-decide the video through the one registered pair
   assert.match(RENDERER, /function syncLeanMotion\(\) \{\s*syncBackgroundPlayback\(\);\s*\}/);
   assert.match(RENDERER, /leanSuspender\.register\('background', \{ suspend: syncLeanMotion, resume: syncLeanMotion \}\)/);

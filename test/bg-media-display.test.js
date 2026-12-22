@@ -306,3 +306,23 @@ test('V5 PROPERTY: a light lean colour is never darker than the terminal colour,
     if (ratio(fg, bg) >= 4.5) assert.ok(ratio(fg, c) >= 4.5, `${fg} on ${bg} -> ${c}: ${ratio(fg, c).toFixed(2)}`);
   }), { numRuns: 500 });
 });
+
+// --- V4 (Dexter 1, Miguel Y1): the pause holds EVERY moving background still, an animated picture too --------------------------
+
+test('V4: holdsImage: a picture that may animate is held on its first frame while the pause is on; lean shows no picture at all', () => {
+  const { holdsImage } = require('../app/bg-media-display');
+  assert.strictEqual(holdsImage({ ...BASE, videosPaused: true }, true), true, 'a GIF while paused: its first frame');
+  assert.strictEqual(holdsImage({ ...BASE, videosPaused: true }, false), false, 'a JPEG never moves: untouched');
+  assert.strictEqual(holdsImage({ ...BASE, videosPaused: false }, true), false, 'not paused: it moves');
+  assert.strictEqual(holdsImage({ ...BASE, videosPaused: true, lean: true }, true), false, 'lean: the lean colour, no picture to hold');
+  assert.strictEqual(holdsImage({ ...BASE, videosPaused: 'true' }, true), false, 'only a real true pauses');
+  assert.strictEqual(holdsImage(null, true), false);
+});
+
+test('V4 PROPERTY: an image is held exactly when paused, not lean, and it may animate', () => {
+  const { holdsImage } = require('../app/bg-media-display');
+  const tri = fc.constantFrom(true, false, null, undefined, 'true', 1);
+  fc.assert(fc.property(tri, tri, tri, (videosPaused, lean, animates) => {
+    assert.strictEqual(holdsImage({ ...BASE, videosPaused, lean }, animates), videosPaused === true && lean !== true && animates === true);
+  }));
+});

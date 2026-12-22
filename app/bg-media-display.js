@@ -56,6 +56,15 @@ function playbackAction(state) {
   return shouldPlay(s) ? 'play' : 'pause';
 }
 
+/**
+ * V4 (Dexter 1, Miguel Y1): the pause holds EVERY moving background, so a picture that may animate (a GIF, APNG, animated WebP or
+ * SVG: lean-display mayAnimate) shows its first frame while it is on. Lean holds nothing: it shows no picture at all.
+ */
+function holdsImage(state, animates) {
+  const s = state && typeof state === 'object' ? state : {};
+  return animates === true && s.lean !== true && s.videosPaused === true;
+}
+
 // The unloaded video's file waits on the element (data-bg-src) for the way back. A video with no src decodes nothing: the
 // load() after the src goes is what releases the pipeline (a paused or hidden <video> keeps its decoded buffers).
 const attr = (video, name) => (typeof video.getAttribute === 'function' ? video.getAttribute(name) : null);
@@ -189,7 +198,7 @@ function leanColourOf(theme, light) {
   return c;
 }
 
-const API = { plainColourOf, leanColourOf, shouldPlay, playbackAction, applyPlayback, mediaFor, fileUrl, unplayableNote, pausedNote };
+const API = { plainColourOf, leanColourOf, shouldPlay, playbackAction, holdsImage, applyPlayback, mediaFor, fileUrl, unplayableNote, pausedNote };
 
 if (typeof module !== 'undefined' && module.exports) module.exports = API;
 else root.bgMedia = API;

@@ -60,3 +60,14 @@ test('V5 (Dexter 2, Miguel G3): the lean colour comes from the guarded leanColou
   assert.match(RENDERER, /function paintPlainColour\(theme\) \{[\s\S]*?paintLeanColour\(theme\);\s*\}/, 'every theme paints it');
   assert.match(RENDERER, /setAttribute\('data-look-mode'[^\n]*\n\s*if \(lastTheme\) paintLeanColour\(lastTheme\);/, 'a mode change paints it');
 });
+
+test('V4 (Dexter 1, Miguel Y1): the pause holds an animated picture on a canvas still, and every pause change re-decides the image', () => {
+  const paint = RENDERER.slice(RENDERER.indexOf('function paintBackgroundImage('), RENDERER.indexOf('function syncBackgroundImage('));
+  assert.ok(paint.length > 300, 'the slice found the function');
+  assert.match(paint, /bgImageHeld = !!url && imageHeldNow\(url\);/);
+  assert.match(paint, /c\.className = 'bg-still';/);
+  assert.match(paint, /if \(token !== bgStillToken \|\| !imageHeldNow\(url\)\) return;/, 'a late load after the pause ended draws nothing');
+  assert.match(RENDERER, /function syncBackgroundImage\(\) \{\s*if \(bgImageUrl && imageHeldNow\(bgImageUrl\) !== bgImageHeld\) paintBackgroundImage\(bgImageUrl\);\s*\}/);
+  assert.match(RENDERER, /function syncBackgroundPlayback\(\) \{[\s\S]*?syncBackgroundImage\(\);[\s\S]*?\n\}/, 'the pause push reaches the image');
+  assert.match(HTML, /body\.lean #bg > \.bg-still[^{]*\{ display: none; \}|body\.lean #bg > \.bg-still \{ display: none; \}|\.bg-video, body\.lean #bg > \.bg-still \{ display: none; \}/);
+});

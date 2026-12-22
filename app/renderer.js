@@ -5722,7 +5722,11 @@ function flourish(milestone) {
 // `kind` (backlog #34): 'video' draws a muted looping <video> inside #bg, under the
 // same veil; anything else is the CSS background image it always was.
 let bgVideoEl = null;       // the <video> in #bg, or null
-let failedBgUrl = null;     // a video the engine refused: not retried until the file changes
+let bgImageUrl = null;      // the image shown as #bg's CSS background (or stilled while paused), or null
+let bgStillEl = null;       // #213 V4, while paused: the <canvas> holding an animated picture's first frame, or null
+let bgImageHeld = false;    // the image layer is currently showing its captured still
+let bgStillToken = 0;       // a newer background paint cancels an older still's late load
+let failedBgUrl = null;    // a video the engine refused: not retried until the file changes
 
 // What the video's play rule is fed (app/bg-media-display.js shouldPlay). `visible` joins the
 // page's own visibility with main's hidden flag; the battery and the minimised flag come from main
@@ -5745,6 +5749,7 @@ function backgroundPlaybackState() {
 function syncBackgroundPlayback() {
   bgPlayback.pageVisible = document.visibilityState === 'visible';
   if (bgVideoEl) bgMedia.applyPlayback(bgVideoEl, backgroundPlaybackState());
+  syncBackgroundImage();
   showPausedNote();
 }
 
@@ -5895,8 +5900,40 @@ function applyBackground(filePath, { custom = false, version = '', kind = 'image
 
 // The background IMAGE layer: #bg's CSS background. While lean, renderer.html sets it to none (#226 L1: the lean colour, no
 // picture), so a GIF/APNG is neither drawn nor decoded then; leaving lean shows it again from this same style.
+// While the pause from Jiandu Home is on (#213 V4), a picture that may animate is replaced by a canvas holding its first frame
+// (a CSS background GIF keeps decoding and compositing frame after frame). A canvas, not a blob: URL: the page's CSP admits no
+// blob:/data: image, and a canvas that is only displayed is never read back, so file: taint is moot.
+function clearBackgroundStill() {
+  bgStillToken += 1;
+  if (bgStillEl) { bgStillEl.remove(); bgStillEl = null; }
+}
+const imageHeldNow = (url) => bgMedia.holdsImage(backgroundPlaybackState(), leanDisplay.mayAnimate(url));
 function paintBackgroundImage(url) {
-  document.getElementById('bg').style.backgroundImage = url ? `url("${url}")` : '';
+  const bgEl = document.getElementById('bg');
+  clearBackgroundStill();
+  bgImageUrl = url;
+  bgImageHeld = !!url && imageHeldNow(url);
+  if (!bgImageHeld) { bgEl.style.backgroundImage = url ? `url("${url}")` : ''; return; }
+  bgEl.style.backgroundImage = '';
+  const token = bgStillToken;
+  const img = new Image();
+  img.onload = () => {
+    if (token !== bgStillToken || !imageHeldNow(url)) return;
+    const c = document.createElement('canvas');
+    c.className = 'bg-still';
+    // a viewBox-only SVG (the generated art) reports 0: size from the window and draw into that box, so cover fills it
+    const size = leanDisplay.stillSize(img.naturalWidth, img.naturalHeight, window.innerWidth, window.innerHeight, /\.svg$/i.test(url.split('#')[0].split('?')[0]));
+    c.width = size.width;
+    c.height = size.height;
+    try { c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); } catch { return; }       // cannot be drawn: no background, never a moving one
+    bgEl.prepend(c);
+    bgStillEl = c;
+  };
+  img.src = url;
+}
+// The pause or lean changed: the image layer is decided again (a held still goes back to the moving picture, and the other way).
+function syncBackgroundImage() {
+  if (bgImageUrl && imageHeldNow(bgImageUrl) !== bgImageHeld) paintBackgroundImage(bgImageUrl);
 }
 
 // --- lean mode (BACKLOG #62, documentation/DESIGN_LEAN_MODE.md) --------------------------------------------------
@@ -6939,7 +6976,7 @@ function applyStyleMessage(msg) {
   const kind = (msg.style ? msg.style.kind : msg.kind) === 'video' ? 'video' : 'image';
   // Backlog #25: a light look puts a white veil over the art (renderer.html), whichever picture it is.
   document.documentElement.setAttribute('data-look-mode', look.mode === 'light' ? 'light' : 'dark');
-  if (lastTheme) paintLeanColour(lastTheme);     // the lean colour follows the mode (V5); a new theme in this message repaints it again
+  if (lastTheme) paintLeanColour(lastTheme);     // V5: the lean colour follows the look mode; a new theme in this message repaints it again
   // #92: Plain colour shows the app colour and no media; the picture's file stays, so leaving it paints the picture again.
   if (look.backgroundMode === 'colour') {
     applyPlainColour();
