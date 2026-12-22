@@ -995,7 +995,8 @@ function registerIpc() {
   const modelCatalogDir = catalogDir({ env: process.env });
   const modelOffer = createModelOffer({ store: uiStore, dir: modelCatalogDir, env: process.env, log: (l) => console.log(l) });
   registerModelOfferHandlers({ ipcMain, offer: modelOffer, isSender: isTabView, send: pushToAll });
-  watchModelOffer({ dir: modelCatalogDir, storeFile: path.join(UI_STATE_DIR, `${MODEL_OFFER_KEY}.json`), offer: modelOffer, send: pushToAll });
+  const stopModelOfferWatch = watchModelOffer({ dir: modelCatalogDir, storeFile: uiStore.pathOf(MODEL_OFFER_KEY), offer: modelOffer, send: pushToAll });
+  app.on('will-quit', () => { stopModelOfferWatch(); });
 
   // Agent pictures (BACKLOG C #13, #18): the file picker for a portrait and the
   // install-wide "show agent images" toggle, persisted GLOBALLY next to

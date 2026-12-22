@@ -29,13 +29,20 @@ function catalog(fetchedAt, opusTarget = 'claude-opus-5-6') {
   };
 }
 
-function fakeStore(seed = {}) {
+// host/store.js's shape: readState answers ok / missing / corrupt / unreadable. `status` forces one answer.
+function fakeStore(seed = {}, status = null) {
   const data = { ...seed };
   return {
     data,
     writes: 0,
-    read(name, fallback) { return name in data ? data[name] : fallback; },
-    update(name, fallback, fn) { this.writes += 1; data[name] = fn(name in data ? data[name] : fallback); return data[name]; },
+    status,
+    readState(name) {
+      if (this.status) return { status: this.status, value: null };
+      return name in data ? { status: 'ok', value: data[name] } : { status: 'missing', value: null };
+    },
+    read(name, fallback) { const st = this.readState(name); return st.status === 'ok' ? st.value : fallback; },
+    write(name, value) { this.writes += 1; data[name] = JSON.parse(JSON.stringify(value)); return value; },
+    update(name, fallback, fn) { return this.write(name, fn(this.read(name, fallback))); },
   };
 }
 
@@ -112,13 +119,43 @@ test('snapshot: a changed target is dated on the read that first sees it', () =>
   assert.deepStrictEqual(s.seen.aliases.opus, { target: 'claude-opus-5-6', since: 777 });
 });
 
-test('snapshot: a third-party provider and an unreadable store fail closed', () => {
+test('snapshot: a third-party provider in main\'s own env shows no catalogue', () => {
   const dir = folderWith({ 'a-cc.json': catalog(1) });
   assert.strictEqual(bridge.createModelOffer({ store: fakeStore(), dir, env: { CLAUDE_CODE_USE_BEDROCK: '1' }, now: () => 1 }).snapshot().view, null);
-  const broken = { read() { throw new Error('disk gone'); }, update() { throw new Error('disk gone'); } };
-  const s = bridge.createModelOffer({ store: broken, dir, env: {}, now: () => 1 }).snapshot();
-  assert.ok(s.view);
-  assert.deepStrictEqual(s.dismissed, []);
+});
+
+// PR #291 Miguel B1: only ok and missing are trusted. An unreadable or corrupt record is not a first run: nothing is
+// written over it, and no snapshot (so no banner) comes out of it.
+for (const status of ['unreadable', 'corrupt']) {
+  test(`snapshot / dismiss: a record that reads ${status} writes nothing and offers nothing`, () => {
+    const dir = folderWith({ 'a-cc.json': catalog(1) });
+    const store = fakeStore({}, status);
+    const offer = bridge.createModelOffer({ store, dir, env: {}, now: () => 1 });
+    assert.strictEqual(offer.snapshot(), null);
+    assert.strictEqual(offer.dismiss('claude-opus-5-6'), null);
+    assert.strictEqual(store.writes, 0);
+    store.status = null;                                   // readable again: the normal answer comes back
+    assert.ok(offer.snapshot().view);
+  });
+}
+
+test('snapshot: a store whose readState throws is not trusted either', () => {
+  const broken = { readState() { throw new Error('disk gone'); }, write() { throw new Error('must not write'); } };
+  const offer = bridge.createModelOffer({ store: broken, dir: folderWith({ 'a-cc.json': catalog(1) }), env: {}, now: () => 1 });
+  assert.strictEqual(offer.snapshot(), null);
+});
+
+// PR #291 Dexter 7: the CLI rewrites its file in place; a read in the middle (half a file, or none) keeps the last good view.
+test('snapshot: a half-written catalogue keeps the last good view', () => {
+  const dir = folderWith({ 'a-cc.json': catalog(1) });
+  const offer = bridge.createModelOffer({ store: fakeStore(), dir, env: {}, now: () => 1 });
+  assert.ok(offer.snapshot().view);
+  fs.writeFileSync(path.join(dir, 'a-cc.json'), '{"version":2,"fetchedAt":2,"catal');
+  const s = offer.snapshot();
+  assert.ok(s.view, 'not flipped to no catalogue mid-write');
+  assert.strictEqual(s.view.fetchedAt, 1);
+  fs.writeFileSync(path.join(dir, 'a-cc.json'), JSON.stringify(catalog(3)));
+  assert.strictEqual(offer.snapshot().view.fetchedAt, 3);
 });
 
 test('dismiss: persists the id once; a bad id is refused', () => {
@@ -128,6 +165,7 @@ test('dismiss: persists the id once; a bad id is refused', () => {
   assert.deepStrictEqual(offer.dismiss('claude-opus-5-6').dismissed, ['claude-opus-5-6']);
   assert.strictEqual(offer.dismiss('bad\nid'), null);
   assert.strictEqual(offer.dismiss(7), null);
+  assert.strictEqual(offer.dismiss(''), null);
   assert.deepStrictEqual(store.data[bridge.OFFER_KEY].dismissed, ['claude-opus-5-6']);
 });
 
@@ -173,10 +211,92 @@ test('watchModelOffer: a change in the folder pushes one snapshot after the debo
   assert.strictEqual(listener, null);
 });
 
-test('watchModelOffer: a folder that cannot be watched is not an error', () => {
-  const offer = bridge.createModelOffer({ store: fakeStore(), dir: 'nowhere', env: {}, now: () => 1 });
+// A manual clock for the watcher's timers: `run()` fires every timer due, in order.
+function manualTimers() {
+  let seq = 0;
+  const live = new Map();
+  return {
+    live,
+    setTimer: (fn, ms) => { seq += 1; live.set(seq, { fn, ms }); return seq; },
+    clearTimer: (id) => { live.delete(id); },
+    run() { for (const [id, t] of [...live]) { live.delete(id); t.fn(); } },
+  };
+}
+
+// PR #291 Dexter 7 / Miguel S1 + S5: a folder missing at launch is tried again, and its first good watch reads once.
+test('watchModelOffer: a folder that cannot be watched is retried; the first good watch pushes a fresh read', () => {
+  const offer = bridge.createModelOffer({ store: fakeStore(), dir: folderWith({ 'a-cc.json': catalog(1) }), env: {}, now: () => 1 });
+  const clock = manualTimers();
+  const pushed = [];
+  let attempts = 0;
+  let listener = null;
   const stop = bridge.watchModelOffer({
-    dir: 'nowhere', offer, send: () => {}, watch: () => { throw new Error('ENOENT'); }, watchFile: () => {}, unwatchFile: () => {},
+    dir: 'x', offer, send: (ch, v) => pushed.push([ch, v]), retryMs: 5000, setTimer: clock.setTimer, clearTimer: clock.clearTimer,
+    watch: (_d, _o, fn) => { attempts += 1; if (attempts < 3) throw new Error('ENOENT'); listener = fn; return { close() {} }; },
+    watchFile: () => {}, unwatchFile: () => {},
   });
+  assert.strictEqual(attempts, 1);
+  assert.strictEqual(clock.live.size, 1, 'one retry is waiting');
+  assert.strictEqual([...clock.live.values()][0].ms, 5000);
+  clock.run();                                           // second try: still missing
+  assert.strictEqual(attempts, 2);
+  clock.run();                                           // third try: armed, and a read is due
+  assert.strictEqual(attempts, 3);
+  assert.ok(listener);
+  clock.run();                                           // the debounced read
+  assert.strictEqual(pushed.length, 1);
+  assert.ok(pushed[0][1].view);
   stop();
+  assert.strictEqual(clock.live.size, 0);
+});
+
+test('watchModelOffer: a watch that dies is armed again', () => {
+  const offer = bridge.createModelOffer({ store: fakeStore(), dir: folderWith({}), env: {}, now: () => 1 });
+  const clock = manualTimers();
+  let attempts = 0;
+  let onError = null;
+  const stop = bridge.watchModelOffer({
+    dir: 'x', offer, send: () => {}, setTimer: clock.setTimer, clearTimer: clock.clearTimer,
+    watch: () => { attempts += 1; return { on: (ev, fn) => { if (ev === 'error') onError = fn; }, close() {} }; },
+    watchFile: () => {}, unwatchFile: () => {},
+  });
+  onError(new Error('EPERM: the folder was deleted'));
+  clock.run();
+  assert.strictEqual(attempts, 2);
+  stop();
+});
+
+// Miguel S5: the store file's own watch. Another main's dismiss is pushed; this main's own write (already pushed by the
+// handler) is not pushed a second time (Dexter 7, own-write echo); an untrusted snapshot is never pushed.
+test('watchModelOffer: the store watch pushes another main\'s change, not this main\'s own write', () => {
+  const store = fakeStore();
+  const offer = bridge.createModelOffer({ store, dir: folderWith({ 'a-cc.json': catalog(1) }), env: {}, now: () => 1 });
+  const clock = manualTimers();
+  const pushed = [];
+  let storeListener = null;
+  let unwatched = null;
+  const stop = bridge.watchModelOffer({
+    dir: 'x', storeFile: 'S:/state/model-offer-global.json', offer, send: (ch, v) => pushed.push(v),
+    setTimer: clock.setTimer, clearTimer: clock.clearTimer,
+    watch: () => ({ close() {} }),
+    watchFile: (f, o, fn) => { assert.strictEqual(f, 'S:/state/model-offer-global.json'); assert.strictEqual(o.persistent, false); storeListener = fn; },
+    unwatchFile: (f, fn) => { unwatched = fn; },
+  });
+  offer.snapshot();                                      // writes the seen record: its own write
+  offer.dismiss('claude-opus-4-6');                      // and its own dismiss
+  storeListener();
+  clock.run();
+  assert.strictEqual(pushed.length, 0, 'own writes are not echoed');
+  store.data[bridge.OFFER_KEY] = { ...store.data[bridge.OFFER_KEY], dismissed: ['claude-opus-4-6', 'claude-opus-5-6'] };
+  storeListener();
+  clock.run();
+  assert.strictEqual(pushed.length, 1);
+  assert.deepStrictEqual(pushed[0].dismissed, ['claude-opus-4-6', 'claude-opus-5-6']);
+  store.data[bridge.OFFER_KEY] = { ...store.data[bridge.OFFER_KEY], dismissed: [] };
+  store.status = 'unreadable';
+  storeListener();
+  clock.run();
+  assert.strictEqual(pushed.length, 1, 'an unreadable record is not pushed');
+  stop();
+  assert.strictEqual(unwatched, storeListener);
 });

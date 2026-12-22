@@ -11,7 +11,9 @@
  *
  * Every read fails closed to today's behaviour: no catalogue (`view: null`) -> the four aliases, no banner.
  * A session on a third-party provider (Bedrock, Vertex, Foundry, a base URL) resolves the aliases to other targets
- * (the catalogue's `per_provider`), so the first-party `default` would be a guess there: the view is null.
+ * (the catalogue's `per_provider`), so the first-party `default` would be a guess there: the view is null. Main's own
+ * env is checked here; each TAB's session is checked by its host (host/model-guard.js, the hello's `modelGuard`) and the
+ * page (app/claude-model-catalog.js sessionView), since a tab's pty can carry a provider main never sees.
  *
  * A probe points the reader at a fake folder through the `modelCatalogDir` seam (host/probe-seams.js).
  */
@@ -26,6 +28,7 @@ const GET_CHANNEL = 'modelOffer:get';
 const DISMISS_CHANNEL = 'modelOffer:dismiss';
 const PUSH_CHANNEL = 'model-offer';
 const DEBOUNCE_MS = 400;
+const WATCH_RETRY_MS = 30000;
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
 
 function catalogDir({ env = process.env } = {}) {
@@ -60,39 +63,77 @@ function readCatalogDir(dir, fs = nodeFs) {
   return cat.chooseCatalog(files);
 }
 
+/**
+ * The record is read through `store.readState` (PR #291 Miguel B1): only `ok` and `missing` are trusted. An
+ * `unreadable` (EBUSY under a scan, another main's rename) or `corrupt` record is not "first run": nothing is written,
+ * and `snapshot()` answers null, which every caller treats as "keep what you had" (the page keeps its last state; a
+ * fresh page with nothing shows no banner).
+ *
+ * A catalogue read that finds nothing after a good one keeps the last good view (PR #291 Dexter 7): the CLI writes
+ * the file in place, so a read in the middle of that write must not flip the menu and the confirm rule to "no
+ * catalogue" for a moment.
+ */
 function createModelOffer({ store, dir, env = process.env, now = Date.now, fs = nodeFs, log = () => {} }) {
-  const readState = () => {
-    try { return cat.normalizeOfferState(store.read(OFFER_KEY, {})); } catch { return cat.normalizeOfferState(null); }
-  };
+  let lastView = null;
+  let lastRecordKey = null;      // the record as this main last read or wrote it: a store change equal to it is our own echo
+  let saidUnreadable = false;
 
-  /** `{ view, seen, dismissed }`: read fresh every time (launch, menu open, file change). */
-  function snapshot() {
-    const view = firstPartyProvider(env) ? readCatalogDir(dir, fs) : null;
-    const state = readState();
-    const seen = cat.updateSeen(state.seen, view, now());
-    if (JSON.stringify(seen) !== JSON.stringify(state.seen)) {
-      try {
-        store.update(OFFER_KEY, {}, (prev) => ({ ...cat.normalizeOfferState(prev), seen }));
-      } catch (err) {
-        log(`[model-offer] could not save the seen record: ${err && err.message}`);
-      }
+  function readRecord() {
+    let st;
+    try { st = store.readState(OFFER_KEY); } catch { st = null; }
+    const status = st && typeof st === 'object' ? st.status : null;
+    if (status === 'missing') return cat.normalizeOfferState(null);
+    if (status === 'ok') return cat.normalizeOfferState(st.value);
+    if (!saidUnreadable) { saidUnreadable = true; log(`[model-offer] the record could not be read (${status || 'no answer'}): nothing written, nothing offered`); }
+    return null;
+  }
+
+  function readView() {
+    if (!firstPartyProvider(env)) return null;
+    const v = readCatalogDir(dir, fs);
+    if (v) lastView = v;
+    return v || lastView;
+  }
+
+  function save(record) {
+    try {
+      store.write(OFFER_KEY, record);
+      lastRecordKey = JSON.stringify(record);
+      return true;
+    } catch (err) {
+      log(`[model-offer] could not save the record: ${err && err.message}`);
+      return false;
     }
+  }
+
+  /** `{ view, seen, dismissed }` read fresh (launch, menu open, file change), or null when the record can't be trusted. */
+  function snapshot() {
+    const state = readRecord();
+    if (!state) return null;
+    saidUnreadable = false;
+    lastRecordKey = JSON.stringify(state);
+    const view = readView();
+    const seen = cat.updateSeen(state.seen, view, now());
+    if (JSON.stringify(seen) !== JSON.stringify(state.seen)) save({ ...state, seen });
     return { view, seen, dismissed: state.dismissed };
   }
 
   /** Not now (K5): that model id is closed in every tab and window, for good. Answers the new snapshot, or null. */
   function dismiss(id) {
-    if (typeof id !== 'string' || cat.withDismissed({}, id).dismissed.length !== 1) return null;
-    try {
-      store.update(OFFER_KEY, {}, (prev) => cat.withDismissed(prev, id));
-    } catch (err) {
-      log(`[model-offer] could not save a dismissed offer: ${err && err.message}`);
-      return null;
-    }
+    if (!cat.validId(id)) return null;
+    const state = readRecord();
+    if (!state) return null;
+    if (!save(cat.withDismissed(state, id))) return null;
     return snapshot();
   }
 
-  return { snapshot, dismiss };
+  /** Did the record change since this main last read or wrote it? An unreadable one did not, as far as we know. */
+  function changedElsewhere() {
+    const state = readRecord();
+    return !!state && JSON.stringify(state) !== lastRecordKey;
+  }
+
+  return { snapshot, dismiss, changedElsewhere };
 }
 
 function registerModelOfferHandlers({ ipcMain, offer, isSender, send }) {
@@ -111,29 +152,61 @@ function registerModelOfferHandlers({ ipcMain, offer, isSender, send }) {
 /**
  * Pushes a fresh snapshot to every view when the catalogue folder changes (the CLI refreshed it) or the store file
  * changes (another project window's main dismissed an offer). Debounced: one refresh writes several events.
- * Answers a stop function.
+ * PR #291 Dexter 7 / Miguel S1: a folder that is missing (or whose watch dies) is tried again every `retryMs`, and the
+ * first good watch reads once, for a file written meanwhile; a store change that is only this main's own write is not
+ * pushed again; a snapshot that can't be trusted (null) is not pushed. Answers a stop function.
  */
 function watchModelOffer({
-  dir, storeFile, offer, send, debounceMs = DEBOUNCE_MS,
+  dir, storeFile, offer, send, debounceMs = DEBOUNCE_MS, retryMs = WATCH_RETRY_MS,
   watch = nodeFs.watch, watchFile = nodeFs.watchFile, unwatchFile = nodeFs.unwatchFile,
+  setTimer = setTimeout, clearTimer = clearTimeout,
 }) {
   let timer = null;
+  let retry = null;
+  let watcher = null;
+  let stopped = false;
+  let missedOnce = false;
   const fire = () => {
-    clearTimeout(timer);
-    timer = setTimeout(() => {
+    if (stopped) return;
+    clearTimer(timer);
+    timer = setTimer(() => {
       timer = null;
-      try { send(PUSH_CHANNEL, offer.snapshot()); } catch { /* a window going away */ }
+      let snap = null;
+      try { snap = offer.snapshot(); } catch { snap = null; }
+      if (!snap) return;
+      try { send(PUSH_CHANNEL, snap); } catch { /* a window going away */ }
     }, debounceMs);
   };
-  let watcher = null;
-  try {
-    watcher = watch(dir, { persistent: false }, fire);
-    if (watcher && typeof watcher.on === 'function') watcher.on('error', () => {});
-  } catch { watcher = null; /* no folder yet: the menu's open re-reads it */ }
-  const storeListener = () => fire();
+  const scheduleRetry = () => {
+    if (stopped || retry) return;
+    missedOnce = true;
+    retry = setTimer(() => { retry = null; arm(); }, retryMs);
+  };
+  function arm() {
+    if (stopped) return;
+    try {
+      watcher = watch(dir, { persistent: false }, fire);
+    } catch {
+      watcher = null;
+      scheduleRetry();
+      return;
+    }
+    if (watcher && typeof watcher.on === 'function') {
+      watcher.on('error', () => {
+        try { watcher.close(); } catch { /* already closed */ }
+        watcher = null;
+        scheduleRetry();
+      });
+    }
+    if (missedOnce) fire();               // the folder came back: a file may have been written while nobody watched
+  }
+  arm();
+  const storeListener = () => { if (offer.changedElsewhere()) fire(); };
   if (typeof storeFile === 'string' && storeFile) watchFile(storeFile, { interval: 1000, persistent: false }, storeListener);
   return () => {
-    clearTimeout(timer);
+    stopped = true;
+    clearTimer(timer);
+    clearTimer(retry);
     if (watcher) { try { watcher.close(); } catch { /* already closed */ } }
     if (typeof storeFile === 'string' && storeFile) unwatchFile(storeFile, storeListener);
   };
