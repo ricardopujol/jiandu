@@ -31,6 +31,7 @@ const { runShutdown } = require('./bounded-shutdown');
 const { killTree, killPidTree, killChildTree, killOutcomeOf, trackedStart, trackExit } = require('./kill-tree');
 const { createJobGuard, KILL_ANSWER_MS } = require('./job-guard');
 const { createMoodMachine } = require('./mood-machine');
+const { createAgentFiles, shownFile } = require('./agent-file');
 const { resolveTheme } = require('./themes');
 const { portraitFor, globalPortrait } = require('./portraits');
 const { resolvePortraitsDir } = require('./portraits-dir');
@@ -698,18 +699,33 @@ const portraitOf = (agent, state, baseState) => portraitFor(agent, state, {
 // BACKLOG #155: a card waiting on background work (bgwait / bgwaitlate) has no picture of its own: it wears its base state's, and carries
 // `wait` ({ on, since }) for the "on: ... · N min" line.
 const BG_WAIT_DETAILS = new Set(['bgwait', 'bgwaitlate']);
+// BACKLOG #200: which file each run works on (host/agent-file.js), fed from the hook events below; shown repo-relative to this tab's folder.
+const agentFiles = createAgentFiles();
+const fileShown = (abs) => shownFile(abs, CWD);
 // BACKLOG #162: a stressed card carries `cause`, the one sentence host/stress-cause.js makes from the mood machine's record (the
 // card's hover shows it; #101's card that opens in place reuses the same field). Only while the machine says stressed too.
+// BACKLOG #101 / #200: `task` (the line its newest run was spawned with) and `file` ride along only when there is one.
 const describe = (agent, state, detail) => {
   const d = detail || state;
   const out = { agent, state, detail: d, portrait: portraitOf(agent, BG_WAIT_DETAILS.has(d) ? state : d, state) };
   if (BG_WAIT_DETAILS.has(d)) out.wait = mood.waitOf(agent);
   const cause = state === 'stressed' ? mood.causeOf(agent) : null;
   if (cause) out.cause = cause;
+  const task = mood.taskOf(agent);
+  if (typeof task === 'string' && task.trim() !== '') out.task = task.trim();
+  const file = fileShown(agentFiles.fileOf(agent));
+  if (file) out.file = file;
   // BACKLOG #142 b: two or more runs of the agent are one card each (host/mood-machine.js instancesOf), each wearing the picture of
-  // its own state, by the same rule as the name's card above.
+  // its own state, by the same rule as the name's card above, and each its own run's file.
   const instances = mood.instancesOf(agent);
-  if (instances) out.instances = instances.map((i) => ({ ...i, portrait: portraitOf(agent, BG_WAIT_DETAILS.has(i.detail) ? i.state : i.detail, i.state) }));
+  if (instances) {
+    out.instances = instances.map((i) => {
+      const card = { ...i, portrait: portraitOf(agent, BG_WAIT_DETAILS.has(i.detail) ? i.state : i.detail, i.state) };
+      const own = fileShown(agentFiles.fileFor(i.agentId));
+      if (own) card.file = own;
+      return card;
+    });
+  }
   return out;
 };
 
@@ -1609,6 +1625,12 @@ if (helperExists) {
     // the probe that reads it only wants who touched which path.)
     if (process.env.CLAUDE_CUSTOM_HOOK_DEBUG && isOccupancyOnly(ev)) console.log('[hook:full] ' + JSON.stringify(withoutFileText(ev.payload)));
     occupancy.handle(ev);
+    // BACKLOG #200: a run's file moved (or left with it): redraw that agent's card. Its state is the machine's as it is now; a state
+    // change from this same event follows as its own `mood` frame, which carries the file too.
+    for (const agent of agentFiles.note(ev)) {
+      const row = mood.roster().find(r => r.agent === agent);
+      if (row) broadcastControl({ type: 'mood', ...describe(row.agent, row.state, row.detail) });
+    }
     changesNotifier.handle(ev);
     mapFeed.note(ev);        // the Map panel's event rates (BACKLOG #120): counted for every event, before any early return below
     // The terminal bar (#49 + #52) sees every event too: the main session's own Read keeps a night awake.
