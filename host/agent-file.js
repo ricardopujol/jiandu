@@ -14,9 +14,10 @@
  *       full path. Inside means by path SEGMENT: a top-level `..cache` folder is inside (PR #294 Dexter 6).
  *   createAgentFiles({ max }) -> { note(ev, runOf), fileFor(agentId, live), fileOf(name, live), prune(live), size() }
  *       ONE LIFETIME, THE MOOD MACHINE'S (PR #294 Dexter 1 / Miguel 2). An entry belongs to one RUN: `runOf(agent_id)` is the mood
- *       machine's live run for that id ({ id, name }: host/mood-machine.js invocations()), asked AFTER the machine has seen the
- *       event, so the binding is made. `live` is that same list at read time. An entry counts only while the run it was written for
- *       is in `live` with the same run id: a run the machine ended by ANY path (SubagentStop, the Agent call's `completed` result, an
+ *       machine's live run for that id ({ id: its run token, name }: host/mood-machine.js runs()), asked AFTER the machine has seen
+ *       the event, so the binding is made. `live` is runs() at read time ([{ run, agentId, name }]). An entry counts only while the
+ *       run it was written for is in `live` with the same run token, which moves with the run when the machine corrects a crosswise
+ *       binding (adopt/swapRun, PR #294 Dexter r2 #1): a run the machine ended by ANY path (SubagentStop, the Agent call's `completed` result, an
  *       interrupt, a reap, SessionEnd) shows no file at once, and a run that comes back on the same agent_id starts with none.
  *       The NAME is the machine's binding (`inv.name`, the card's name), never the hook's `agent_type`, which is unmeasured for a
  *       teammate (PR #294 Dexter 3 / Miguel 11). The name's file is the run of that name whose file changed last. `note` returns
@@ -64,7 +65,7 @@ function shownFile(abs, roots) {
   return abs;
 }
 
-const liveRun = (live, agentId, run) => Array.isArray(live) && live.some((i) => i && i.agentId === agentId && i.id === run);
+const liveRun = (live, agentId, run) => Array.isArray(live) && live.some((i) => i && i.agentId === agentId && i.run === run);
 
 function createAgentFiles({ max = MAX_RUNS } = {}) {
   const cap = Number.isInteger(max) && max > 0 ? max : MAX_RUNS;

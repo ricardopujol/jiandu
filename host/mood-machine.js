@@ -310,7 +310,10 @@ function createMoodMachine({ now = Date.now, idleMs = IDLE_MS, stallMs = STALL_M
   // A run's OWN card (BACKLOG #142 b): its state (working or stressed while it runs), its failures and its retry series, kept apart
   // from the name's so two instances each show their own. `instance`: the card id it was given (below), or null; `order`: where its
   // card sits among the name's (start order), which a resume inside its own flash keeps.
-  const freshRun = (instance, order) => ({ instance, order, runState: WORKING, errors: 0, failures: [], repeats: 0, lastSignature: null,
+  // `run` names the RUN (not the spawn record): swapRun moves it with the run when adopt() corrects a binding, so whoever keys data by
+  // run (host/agent-file.js, PR #294 Dexter r2 #1) still finds it on the run's new record.
+  let runSerial = 0;
+  const freshRun = (instance, order) => ({ instance, order, run: ++runSerial, runState: WORKING, errors: 0, failures: [], repeats: 0, lastSignature: null,
     repeatTool: null, repeatFrom: null, repeatAt: null });
   // The id an instance card is keyed by: the CLI's own, never a position. A spawn's tool_use_id (known from its first event, and
   // never swapped by adopt()); a run resumed inside its own finish flash takes that flash's id, so it takes over its card (PR #239
@@ -487,7 +490,8 @@ function createMoodMachine({ now = Date.now, idleMs = IDLE_MS, stallMs = STALL_M
       return typeof inv.description === 'string' && inv.description.trim() !== '' ? { ...out, task: inv.description.trim() } : out;
     });
   }
-  // What instancesOf would draw, as one compact string, for change detection: every field it puts on a row. Built on every
+  // What instancesOf would draw, as one compact string, for change detection: every field it puts on a row but `task`, which is
+  // the spawn record's own fixed description and so is already keyed by the row's `id` (a new id is a new signature). Built on every
   // event for every name, so no JSON of the whole list (1,025 open runs of one name made that the guards suite's minutes).
   const SEP = '\u0001';
   const rowsSig = (rows) => (rows.length < 2 ? '' : rows.map((r) => [r.id, r.state, r.detail, r.cause || '',
@@ -610,7 +614,7 @@ function createMoodMachine({ now = Date.now, idleMs = IDLE_MS, stallMs = STALL_M
   // What a RUN did lives on the record its events were bound to, so a corrected binding moves it with the id: its own card's state,
   // failures and retry series (#142 b), its calls in flight, its prompt and its background holds (PR #239 Dexter 2). The spawn's own
   // facts (key, name, parent, background, description, startedAt) stay with the record.
-  const RUN_FIELDS = ['runState', 'errors', 'failures', 'repeats', 'lastSignature', 'repeatTool', 'repeatFrom', 'repeatAt',
+  const RUN_FIELDS = ['run', 'runState', 'errors', 'failures', 'repeats', 'lastSignature', 'repeatTool', 'repeatFrom', 'repeatAt',
     'bash', 'tool', 'waiting', 'modWaiting', 'modWaitingAt', 'clearedAt', 'holds', 'lastActivity'];
   function swapRun(x, y) {
     for (const f of RUN_FIELDS) { const v = x[f]; x[f] = y[f]; y[f] = v; }
@@ -1247,6 +1251,8 @@ function createMoodMachine({ now = Date.now, idleMs = IDLE_MS, stallMs = STALL_M
     return undefined;
   };
   // The live invocation tree, read-only, for tests and diagnostics.
+  // The live runs as a run-keyed tracker needs them (host/agent-file.js): the run's token, its current agent_id and its card name.
+  machine.runs = () => invs.map(i => ({ run: i.run, agentId: i.agentId, name: i.name }));
   machine.invocations = () => invs.map(i => ({
     id: i.id, name: i.name, key: i.key, agentId: i.agentId,
     parentId: i.parent ? i.parent.id : null, background: i.background,

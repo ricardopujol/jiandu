@@ -706,7 +706,7 @@ const BG_WAIT_DETAILS = new Set(['bgwait', 'bgwaitlate']);
 const agentFiles = createAgentFiles();
 const FILE_ROOTS = [CWD, realPathLoose(path.resolve(CWD))];
 const fileShown = (abs) => shownFile(abs, FILE_ROOTS);
-const runOfAgent = (agentId) => { const i = mood.invocations().find(x => x.agentId === agentId); return i ? { id: i.id, name: i.name } : null; };
+const runOfAgent = (agentId) => { const i = mood.runs().find(x => x.agentId === agentId); return i ? { id: i.run, name: i.name } : null; };
 // One `mood` frame per agent per turn of the event loop, however many of its files moved (PR #294 Miguel 3).
 const fileRedraw = new Set();
 let fileFlush = null;
@@ -722,7 +722,7 @@ function noteAgentFileNow(ev) {
   if (fileFlush) return;
   fileFlush = setImmediate(() => {
     fileFlush = null;
-    agentFiles.prune(mood.invocations());
+    agentFiles.prune(mood.runs());
     const names = [...fileRedraw];
     fileRedraw.clear();
     for (const name of names) {
@@ -742,7 +742,7 @@ const describe = (agent, state, detail) => {
   if (cause) out.cause = cause;
   const task = mood.taskOf(agent);
   if (typeof task === 'string' && task.trim() !== '') out.task = task.trim();
-  const live = mood.invocations();
+  const live = mood.runs();
   const file = fileShown(agentFiles.fileOf(agent, live));
   if (file) out.file = file;
   // BACKLOG #142 b: two or more runs of the agent are one card each (host/mood-machine.js instancesOf), each wearing the picture of

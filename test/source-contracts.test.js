@@ -885,7 +885,8 @@ test('PR #294: host.js feeds the file tracker AFTER the mood machine, with the m
   assert.match(host, /changesNotifier\.handle\(ev\);\s*noteAgentFile\(ev\);/, 'every event, before any early return');
   assert.match(host, /function noteAgentFile\(ev\) \{\s*queueMicrotask\(\(\) => noteAgentFileNow\(ev\)\);\s*\}/);
   assert.ok(host.includes("hookBridge.on('event', (ev) => {"), 'the hook handler is not async, so the microtask runs after its mood.handle');
-  assert.match(host, /const runOfAgent = \(agentId\) => \{ const i = mood\.invocations\(\)\.find\(x => x\.agentId === agentId\); return i \? \{ id: i\.id, name: i\.name \} : null; \};/);
+  assert.match(host, /const runOfAgent = \(agentId\) => \{ const i = mood\.runs\(\)\.find\(x => x\.agentId === agentId\); return i \? \{ id: i\.run, name: i\.name \} : null; \};/);
+  assert.match(host, /const live = mood\.runs\(\);/, 'Dexter r2 #1: read by the run token, which follows adopt()');
   assert.match(host, /fileRedraw\.add\(agent\);\s*if \(fileFlush\) return;\s*fileFlush = setImmediate\(/, 'Miguel 3: coalesced');
   assert.match(host, /const FILE_ROOTS = \[CWD, realPathLoose\(path\.resolve\(CWD\)\)\];/, 'Miguel 4: both spellings of the folder');
   assert.match(host, /agentFiles\.fileOf\(agent, live\)/);

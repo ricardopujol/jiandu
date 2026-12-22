@@ -70,15 +70,15 @@ test('shownFile (PR #294 Miguel 4): the first of several roots that holds the fi
   assert.strictEqual(shownFile(path.join(link, 'a.js'), [null, '', link]), 'a.js', 'a missing root is skipped');
 });
 
-// A fake mood machine's live runs: [{ id, agentId, name }], as invocations() gives them.
+// A fake mood machine's live runs: [{ run, agentId, name }], as runs() gives them.
 function fakeLive() {
   const live = [];
   let serial = 0;
   return {
     live,
-    start: (agentId, name) => { const run = { id: ++serial, agentId, name }; live.push(run); return run; },
+    start: (agentId, name) => { const run = { run: ++serial, agentId, name }; live.push(run); return run; },
     end: (agentId) => { const k = live.findIndex(r => r.agentId === agentId); if (k !== -1) live.splice(k, 1); },
-    runOf: (agentId) => { const r = live.find(x => x.agentId === agentId); return r ? { id: r.id, name: r.name } : null; },
+    runOf: (agentId) => { const r = live.find(x => x.agentId === agentId); return r ? { id: r.run, name: r.name } : null; },
   };
 }
 const pre = (agentId, agentType, tool, input) => ({ event: 'PreToolUse', payload: { agent_id: agentId, agent_type: agentType, tool_name: tool, tool_input: input } });
@@ -178,12 +178,43 @@ test('the tracker: an agent named like an Object prototype key is just a name', 
 
 // The real mood machine, wired as host/host.js wires it: the machine sees the event first, then the tracker asks it.
 function wired() {
-  const m = createMoodMachine({ now: () => 1_000_000 });
+  let clock = 1_000_000;
+  const m = createMoodMachine({ now: () => clock });
   const t = createAgentFiles();
-  const runOf = (agentId) => { const i = m.invocations().find(x => x.agentId === agentId); return i ? { id: i.id, name: i.name } : null; };
+  const runOf = (agentId) => { const i = m.runs().find(x => x.agentId === agentId); return i ? { id: i.run, name: i.name } : null; };
   const send = (event, payload) => { const ev = { event, payload }; m.handle(ev); return t.note(ev, runOf); };
-  return { m, t, send, fileOf: (name) => t.fileOf(name, m.invocations()) };
+  return { m, t, send, fileOf: (name) => t.fileOf(name, m.runs()), fileFor: (id) => t.fileFor(id, m.runs()),
+    advance: (ms) => { clock += ms; m.tick(); } };
 }
+
+test('PR #294 Dexter r2 #1: a crosswise binding the spawn\'s result corrects keeps the live run\'s file, and its edit still wins', () => {
+  const w = wired();
+  w.send('PreToolUse', { tool_name: 'Agent', tool_use_id: 'toolu_A', tool_input: { subagent_type: 'dexter' } });
+  w.send('PreToolUse', { tool_name: 'Agent', tool_use_id: 'toolu_B', tool_input: { subagent_type: 'dexter' } });
+  // run B speaks first and is bound to A's record; run A gets B's
+  w.send('PreToolUse', { tool_name: 'Edit', tool_use_id: 'e1', tool_input: { file_path: at('fb.js') }, agent_id: 'ab', agent_type: 'dexter' });
+  w.send('PreToolUse', { tool_name: 'Edit', tool_use_id: 'e2', tool_input: { file_path: at('fa.js') }, agent_id: 'aa', agent_type: 'dexter' });
+  // B's spawn result names its real agent: adopt() swaps the bindings, and B ends (no SubagentStop yet)
+  w.send('PostToolUse', { tool_name: 'Agent', tool_use_id: 'toolu_B', tool_input: { subagent_type: 'dexter' }, tool_response: { status: 'completed', agentId: 'ab' } });
+  assert.strictEqual(w.fileFor('aa'), at('fa.js'), 'run A is still working: its file stays');
+  assert.strictEqual(w.fileFor('ab'), null, 'run B ended');
+  assert.strictEqual(w.fileOf('dexter'), at('fa.js'));
+  w.send('PreToolUse', { tool_name: 'Read', tool_use_id: 'r1', tool_input: { file_path: at('g.js') }, agent_id: 'aa', agent_type: 'dexter' });
+  assert.strictEqual(w.fileFor('aa'), at('fa.js'), 'a later Read does not beat the edit of the same run');
+});
+
+test('PR #294 Dexter r2 #2: a run the machine reaps for silence shows no file', () => {
+  const { STALL_MS: REAP_MS } = require('../host/mood-machine');   // the stall clock is the reap limit for a silent run
+  assert.ok(Number.isFinite(REAP_MS) && REAP_MS > 0);
+  const w = wired();
+  w.send('PreToolUse', { tool_name: 'Agent', tool_use_id: 'toolu_1', tool_input: { subagent_type: 'dexter' } });
+  w.send('PreToolUse', { tool_name: 'Edit', tool_use_id: 'e1', tool_input: { file_path: at('x.js') }, agent_id: 'a1', agent_type: 'dexter' });
+  assert.strictEqual(w.fileOf('dexter'), at('x.js'));
+  w.advance(REAP_MS + 1000);
+  assert.ok(!w.m.runs().some(i => i.agentId === 'a1'), 'the machine reaped the run');
+  assert.strictEqual(w.fileOf('dexter'), null);
+  assert.strictEqual(w.fileFor('a1'), null);
+});
 
 test('PR #294 Dexter 1: a run that ends through the Agent call\'s `completed` result, with NO SubagentStop, shows no file', () => {
   const w = wired();
@@ -253,7 +284,7 @@ test('property: with SubagentStops dropped at random, a name\'s file only ever c
       } else if (s.k === 'end') {
         w.send('SessionEnd', {});
       }
-      const live = w.m.invocations();
+      const live = w.m.runs();
       for (const name of names) {
         const f = w.fileOf(name);
         if (f !== null && !live.some(i => i.name === name && w.t.fileFor(i.agentId, live) === f)) return false;
