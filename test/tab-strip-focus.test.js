@@ -182,10 +182,8 @@ test('C3/C12: paintFrame sets the row\'s colours from #rrggbb only, and null put
   assert.strictEqual(paintFrame(null, {}), false);
 });
 
-test('the page wires both pushes, and the row\'s CSS follows the design', () => {
-  const js = fs.readFileSync(path.join(__dirname, '..', 'app', 'tab-strip.js'), 'utf8');
-  assert.match(js, /root\.strip\.onFrame\(/);
-  assert.match(js, /root\.strip\.onFocusMode\(/);
+test('the row\'s CSS follows the design', () => {
+  // The page's wiring of both pushes is read as text in test/source-contracts.test.js: tab-strip.js is a mutated module.
   const html = fs.readFileSync(path.join(__dirname, '..', 'app', 'tab-strip.html'), 'utf8');
   assert.match(html, /id="focus-more"/);
   // C1/C9: 28 px, 34 when frameless; C3: the app colour; C4: the open tab's accent label and 2 px line, others at 72%.
