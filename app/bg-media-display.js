@@ -21,8 +21,10 @@
  *     never mistaken for a broken one (Miguel M2, PR #91). Minimised or hidden
  *     get none: nobody can see the Style tab then.
  *
- * Lean mode (BACKLOG #62): `lean: true` holds a video on its first frame exactly as reduced motion does, wherever
- * else the inputs say it could play.
+ * Lean mode (BACKLOG #62, #226 L1): `lean: true` is no video at all ('unload': the src goes, so the decoder is released;
+ * renderer.html paints the lean colour instead). Leaving lean gives the element its file back.
+ * The pause from Jiandu Home (#213 V2): `videosPaused: true` holds every video on its first frame, as reduced motion does.
+ * Main says it for the app's life (app/playback-bridge.js); it is never saved, so every start plays.
  *
  * "Not yet known" is asymmetric on purpose. `visible` must be exactly `true`:
  * a window that has not said it is on screen is not decoding video. The three
@@ -39,14 +41,36 @@
 
 function shouldPlay(state) {
   const s = state && typeof state === 'object' ? state : {};
-  return s.visible === true && s.minimised !== true && s.onBattery !== true && s.reducedMotion !== true && s.lean !== true;
+  return s.visible === true && s.minimised !== true && s.onBattery !== true && s.reducedMotion !== true && s.lean !== true
+    && s.videosPaused !== true;
 }
 
-/** 'play', 'pause', or 'still' (reduced motion: the first frame, held). */
+/**
+ * 'play', 'pause', 'still' (the first frame, held: reduced motion, or the pause from Jiandu Home), or 'unload' (lean mode: no
+ * video at all, its decoder released; #226 L1). Lean comes first: a lean window shows a plain colour, never a frame.
+ */
 function playbackAction(state) {
   const s = state && typeof state === 'object' ? state : {};
-  if (s.reducedMotion === true || s.lean === true) return 'still';
+  if (s.lean === true) return 'unload';
+  if (s.reducedMotion === true || s.videosPaused === true) return 'still';
   return shouldPlay(s) ? 'play' : 'pause';
+}
+
+// The unloaded video's file waits on the element (data-bg-src) for the way back. A video with no src decodes nothing: the
+// load() after the src goes is what releases the pipeline (a paused or hidden <video> keeps its decoded buffers).
+const attr = (video, name) => (typeof video.getAttribute === 'function' ? video.getAttribute(name) : null);
+function unload(video) {
+  const src = attr(video, 'src');
+  if (!src || typeof video.removeAttribute !== 'function') return;
+  if (video.dataset && typeof video.dataset === 'object') video.dataset.bgSrc = src;
+  video.removeAttribute('src');
+  try { if (typeof video.load === 'function') video.load(); } catch { /* detached */ }
+}
+function reload(video) {
+  const kept = video.dataset && typeof video.dataset === 'object' ? video.dataset.bgSrc : undefined;
+  if (typeof kept !== 'string' || !kept || attr(video, 'src') || typeof video.setAttribute !== 'function') return;
+  video.setAttribute('src', kept);
+  delete video.dataset.bgSrc;
 }
 
 /**
@@ -57,6 +81,12 @@ function playbackAction(state) {
 function applyPlayback(video, state) {
   const action = playbackAction(state);
   if (!video || typeof video !== 'object') return action;
+  if (action === 'unload') {
+    try { if (typeof video.pause === 'function') video.pause(); } catch { /* detached */ }
+    try { unload(video); } catch { /* detached */ }
+    return action;
+  }
+  try { reload(video); } catch { /* detached */ }
   if (action === 'play') {
     if (typeof video.play === 'function') {
       try {
@@ -111,7 +141,8 @@ function unplayableNote(error) {
 
 function pausedNote(state) {
   const s = state && typeof state === 'object' ? state : {};
-  if (s.lean === true) return 'Held on its first frame while lean mode is on; it plays again when you go back to normal';
+  if (s.lean === true) return 'Not shown while lean mode is on; it plays again when you go back to normal';
+  if (s.videosPaused === true) return 'Held on its first frame: video backgrounds are paused in Jiandu Home (Machine tab)';
   if (s.reducedMotion === true) return 'Held on its first frame: your system asks for reduced motion';
   if (s.onBattery === true) return 'Paused while on battery; it plays again when you plug in';
   return null;

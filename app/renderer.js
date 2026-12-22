@@ -5722,17 +5722,14 @@ function flourish(milestone) {
 // `kind` (backlog #34): 'video' draws a muted looping <video> inside #bg, under the
 // same veil; anything else is the CSS background image it always was.
 let bgVideoEl = null;       // the <video> in #bg, or null
-let bgImageUrl = null;      // the image shown as #bg's CSS background (or stilled in lean mode), or null
-let bgStillEl = null;       // lean mode: the <canvas> holding a GIF background's first frame, or null
-let bgImageHeld = false;    // the image layer is currently showing its captured still (lean and not allowed to move)
-let bgStillToken = 0;       // a newer background paint cancels an older still's late load
 let failedBgUrl = null;     // a video the engine refused: not retried until the file changes
 
 // What the video's play rule is fed (app/bg-media-display.js shouldPlay). `visible` joins the
 // page's own visibility with main's hidden flag; the battery and the minimised flag come from main
-// only and stay null (unknown) until it has said.
+// only and stay null (unknown) until it has said. `videosPaused` is main's own state (Jiandu Home's
+// Machine tab, #213): false until main says, which is what every start is (V3).
 const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
-const bgPlayback = { pageVisible: document.visibilityState === 'visible', hidden: null, minimised: null, onBattery: null };
+const bgPlayback = { pageVisible: document.visibilityState === 'visible', hidden: null, minimised: null, onBattery: null, videosPaused: false };
 
 function backgroundPlaybackState() {
   return {
@@ -5740,7 +5737,8 @@ function backgroundPlaybackState() {
     minimised: bgPlayback.minimised,
     onBattery: bgPlayback.onBattery,
     reducedMotion: reducedMotionQuery.matches,
-    lean: leanHeld(),   // BACKLOG #62: lean mode holds a video on its first frame, except while focused and no night (Ricardo's rule)
+    videosPaused: bgPlayback.videosPaused,   // #213 V2: every video background holds its first frame
+    lean: leanOn,   // #226 L1: no video at all while lean (unloaded; renderer.html paints the lean colour)
   };
 }
 
@@ -5770,6 +5768,7 @@ if (window.harness && window.harness.playback) {
     bgPlayback.hidden = s.hidden === true ? true : s.hidden === false ? false : null;
     bgPlayback.minimised = s.minimised === true ? true : s.minimised === false ? false : null;
     bgPlayback.onBattery = s.onBattery === true ? true : s.onBattery === false ? false : null;
+    bgPlayback.videosPaused = s.videosPaused === true;
     syncBackgroundPlayback();
   };
   window.harness.playback.onChange(takePlayback);
@@ -5786,7 +5785,8 @@ function removeBackgroundVideo() {
 }
 
 function showBackgroundVideo(url) {
-  if (bgVideoEl && bgVideoEl.getAttribute('src') === url) return;      // same file: keep its place in the loop
+  // same file: keep its place in the loop (an unloaded one, lean, keeps its file in data-bg-src: bg-media-display 'unload')
+  if (bgVideoEl && (bgVideoEl.getAttribute('src') || bgVideoEl.dataset.bgSrc) === url) return;
   removeBackgroundVideo();
   const bgEl = document.getElementById('bg');
   const el = document.createElement('video');
@@ -5799,8 +5799,8 @@ function showBackgroundVideo(url) {
   el.addEventListener('loadeddata', syncBackgroundPlayback);
   el.addEventListener('error', () => {
     // Codec or corruption: say so quietly in the Style tab and show NO background -- never a
-    // black or frozen frame. The file stays; a different one is tried afresh.
-    if (el !== bgVideoEl) return;
+    // black or frozen frame. The file stays; a different one is tried afresh. An unloaded video (lean: no src) is not a broken one.
+    if (el !== bgVideoEl || !el.getAttribute('src')) return;
     const note = bgMedia.unplayableNote(el.error);
     failedBgUrl = url;
     clearBackgroundLayer();
@@ -5884,36 +5884,10 @@ function applyBackground(filePath, { custom = false, version = '', kind = 'image
   }
 }
 
-// The background IMAGE layer. Normally the CSS background; while lean, a GIF/APNG is replaced by a canvas holding its
-// first frame (a CSS background GIF keeps decoding and compositing frame after frame). A canvas, not a blob: URL: the
-// page's CSP admits no blob:/data: image, and a canvas that is only displayed is never read back, so file: taint is moot.
-function clearBackgroundStill() {
-  bgStillToken += 1;
-  if (bgStillEl) { bgStillEl.remove(); bgStillEl = null; }
-}
+// The background IMAGE layer: #bg's CSS background. While lean, renderer.html sets it to none (#226 L1: the lean colour, no
+// picture), so a GIF/APNG is neither drawn nor decoded then; leaving lean shows it again from this same style.
 function paintBackgroundImage(url) {
-  const bgEl = document.getElementById('bg');
-  clearBackgroundStill();
-  bgImageUrl = url;
-  if (!url) { bgEl.style.backgroundImage = ''; return; }
-  bgImageHeld = leanHeld() && leanDisplay.mayAnimate(url);
-  if (!bgImageHeld) { bgEl.style.backgroundImage = `url("${url}")`; return; }
-  bgEl.style.backgroundImage = '';
-  const token = bgStillToken;
-  const img = new Image();
-  img.onload = () => {
-    if (token !== bgStillToken || !leanHeld()) return;
-    const c = document.createElement('canvas');
-    c.className = 'bg-still';
-    // a viewBox-only SVG (the generated art) reports 0: size from the window and draw into that box, so cover fills it
-    const size = leanDisplay.stillSize(img.naturalWidth, img.naturalHeight, window.innerWidth, window.innerHeight, /\.svg$/i.test(url.split('#')[0].split('?')[0]));
-    c.width = size.width;
-    c.height = size.height;
-    try { c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); } catch { return; }       // cannot be drawn: no background, never a moving one
-    bgEl.prepend(c);
-    bgStillEl = c;
-  };
-  img.src = url;
+  document.getElementById('bg').style.backgroundImage = url ? `url("${url}")` : '';
 }
 
 // --- lean mode (BACKLOG #62, documentation/DESIGN_LEAN_MODE.md) --------------------------------------------------
@@ -5973,15 +5947,11 @@ function tellHostLean() {
 leanSuspender.register('summary-job', { suspend: tellHostLean, resume: tellHostLean });
 leanSuspender.register('terminal-renderer', { suspend: setTerminalRenderer, resume: setTerminalRenderer });
 
-// The background: a video holds its first frame (backgroundPlaybackState carries `lean`); a GIF becomes its first frame.
-// Ricardo's rule (2026-10-09): while lean, an animated background (video, GIF, anything that mayAnimate) PLAYS only while the window is focused
-// AND no /bedtime night is on; otherwise its captured still frame. Not lean: nothing changes. leanHeld() is that decision (lean-display).
-function leanHeld() {
-  return leanDisplay.holdStill({ lean: leanOn, focused: windowFocused, night: leanNight });
-}
+// The background (#226 L1, which replaces the 2026-10-09 focused-and-no-night rule): while lean there is no picture and no video.
+// renderer.html paints the lean colour and hides the image; the video is UNLOADED (backgroundPlaybackState carries `lean`:
+// bg-media-display 'unload'), so nothing decodes. Leaving lean gives the video its file back and the image its style.
 function syncLeanMotion() {
   syncBackgroundPlayback();
-  if (bgImageUrl && (leanHeld() && leanDisplay.mayAnimate(bgImageUrl)) !== bgImageHeld) paintBackgroundImage(bgImageUrl);
 }
 leanSuspender.register('background', { suspend: syncLeanMotion, resume: syncLeanMotion });
 
