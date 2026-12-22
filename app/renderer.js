@@ -6385,8 +6385,8 @@ function requestSwitch(kind, raw, onRefused) {
     current: kind === 'model' ? currentModel() : currentEffort,
     screen: inputState(lines, { vim: vimSeen }),
     connected: !!ws && ws.readyState === WebSocket.OPEN,
-    hostKind,
     aliasTargets: modelAliasTargets(),
+    hostKind,
   });
   if (!plan.ok) {
     setTopBarNotice(kind, switchNotice({ kind, result: 'refused', notice: plan.notice }));
@@ -8333,11 +8333,11 @@ function handleControl(msg) {
     agentPauses.turnIs(sessionTurn, Date.now());     // the busy -> idle edge is where an agent Pause's timeout starts counting
     // ...so the card is drawn again PAUSE_TIMEOUT_MS after it, not only after the click: a quiet idle session sends no other frame.
     if (sessionTurn === 'idle' && agentPauses.waiting()) setTimeout(renderRoster, window.agentPauseDisplay.PAUSE_TIMEOUT_MS + 500);
+    renderModelOffer();           // DESIGN_MODEL_OFFER.md K6: the offer shows only while the session is idle
     chatRefreshView();            // BACKLOG #157: a dialog sends the chat back to the terminal; the turn resuming brings it again. Never throws (it falls back to the terminal)
     paintBar();
     reportTabStatus();
     mapRefresh();
-    renderModelOffer();           // DESIGN_MODEL_OFFER.md K6: the offer shows only while the session is idle
     return;
   }
   if (msg.type === 'chat') {
