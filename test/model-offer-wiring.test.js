@@ -15,15 +15,26 @@ const { mainOnly, windowOnly } = require('./main-source');
 const { rendererSource } = require('./renderer-source');
 const read = (rel) => fs.readFileSync(path.join(__dirname, '..', rel), 'utf8').replace(/\r\n/g, '\n');
 
-test('host: the hello carries this session\'s model guard, built from the env the pty gets (Dexter 1)', () => {
+// A text pin, not a run: host.js is a whole process (a pty, a port, a session lock) with no seam to call startSession alone.
+// What the host calls is run for real in test/model-guard.test.js (createSpawnGuard, sessionGuard); this pins only that the
+// spawn hands it THE env object the pty gets, and that every hello sends the kept value (PR #291 Dexter r2 R2-3).
+test('host: the guard is taken from the env the pty gets, at the spawn, and every hello sends that value', () => {
   const host = read('host/host.js');
-  assert.match(host, /modelGuard: modelGuardNow\(\),/);
-  const start = host.indexOf('function modelGuardNow(');
-  const body = host.slice(start, host.indexOf('\n}\n', start));
-  assert.match(body, /if \(SHELL\) return null;/);
-  // The same parts startSession hands the pty: the person's env and the provider's.
-  assert.match(body, /ptyEnv\(\{[^}]*base: cleanEnv\(\)[^}]*providerEnv/);
-  assert.match(body, /sessionGuard\(\{ env, cwd: CWD/);
+  assert.match(host, /const spawnGuard = createSpawnGuard\(\);/);
+  assert.match(host, /modelGuard: spawnGuard\.value\(\),/);
+  assert.doesNotMatch(host, /modelGuardNow|sessionGuard\(/, 'no re-read at hello');
+  const start = host.indexOf('const spawnPty = () => {');
+  const body = host.slice(start, host.indexOf('\n  };\n', start));
+  assert.match(body, /const env = ptyEnv\(\{ kind: SHELL/);
+  assert.match(body, /if \(!SHELL\) \{\s*spawnGuard\.take\(\{ env, cwd: CWD, configDir: claudeConfigDir\(\{ env, cwd: CWD \}\) \}\);\s*broadcastControl\(\{ type: 'modelGuard', modelGuard: spawnGuard\.value\(\) \}\);/);
+  assert.match(body, /return spawnPtyWith\(env\);/);
+});
+
+test('page: a modelGuard frame after the hello replaces the tab\'s guard', () => {
+  const js = rendererSource();
+  const at = js.indexOf("if (msg.type === 'modelGuard') {");
+  assert.ok(at !== -1);
+  assert.match(js.slice(at, js.indexOf('return;', at)), /sessionModelGuard = Array\.isArray\(msg\.modelGuard\)[^\n]*: null;\s*modelChoicesHtml = null;\s*renderTopBar\(\);/);
 });
 
 test('page: the hello\'s guard is kept per tab, and an older host (no guard) is unknown', () => {

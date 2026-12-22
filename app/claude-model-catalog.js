@@ -222,24 +222,27 @@ function menuRows(view, opts) {
 
 // --- one session's view (PR #291 Dexter 1 / 2, Miguel I1) ---------------------------------------------------
 
-// The key NAMES (never values) that send a session's aliases somewhere else than the first-party `default` target.
-const PROVIDER_KEYS = ['ANTHROPIC_BASE_URL', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY'];
+// A pin: ANTHROPIC_DEFAULT_<TIER>_MODEL, any tier. Every OTHER key the host reports is a provider switch (PR #291 Dexter r2
+// R2-1): the host reports only routing keys (host/model-guard.js), so a key this page does not know fails closed.
 const PIN_PREFIX = 'ANTHROPIC_DEFAULT_';
 const PIN_SUFFIX = '_MODEL';
+const PIN = /^ANTHROPIC_DEFAULT_[A-Z0-9_]+_MODEL$/;
 
 /**
  * The catalogue as THIS session sees it. `guard` is the list of guard key names its host found in the session's own
  * environment and settings `env` blocks (host/model-guard.js), or anything else when unknown.
  *   - unknown guard (an older host, no session yet)  -> null: today's aliases, no banner (fail closed)
- *   - any provider key                               -> null: the aliases resolve to `per_provider` targets
+ *   - any key that is not a pin (a base URL, any CLAUDE_CODE_USE_*, a gateway sign-in, a name this page has never
+ *     seen)                                          -> null: the aliases resolve to `per_provider` targets
  *   - ANTHROPIC_DEFAULT_<TIER>_MODEL                  -> that tier is not first-party (lead decision): it leaves the
  *                                                       tiers and the alias targets, and shows as a plain alias row
  * A view left with no tier is null.
  */
 function sessionView(view, guard) {
   if (!isView(view) || !Array.isArray(guard)) return null;
-  const keys = guard.filter(k => typeof k === 'string');
-  if (keys.some(k => PROVIDER_KEYS.indexOf(k) !== -1)) return null;
+  // Upper-cased: Windows env names ignore case (R2-4).
+  const keys = guard.filter(k => typeof k === 'string').map(k => k.toUpperCase());
+  if (keys.some(k => !PIN.test(k))) return null;
   const pinned = (alias) => keys.indexOf(`${PIN_PREFIX}${alias.toUpperCase()}${PIN_SUFFIX}`) !== -1;
   if (!view.tiers.some(t => isObj(t) && typeof t.alias === 'string' && pinned(t.alias))) return view;
   const tiers = view.tiers.filter(t => isObj(t) && typeof t.alias === 'string' && !pinned(t.alias));
@@ -282,7 +285,7 @@ function offerFor(input) {
 
 const api = {
   parseCatalog, isCatalogFileName, chooseCatalog, normalizeOfferState, withDismissed, updateSeen, isNew,
-  contextLabel, menuRows, offerFor, sessionView, validId, NEW_WINDOW_MS, DISMISSED_MAX, PROVIDER_KEYS,
+  contextLabel, menuRows, offerFor, sessionView, validId, NEW_WINDOW_MS, DISMISSED_MAX,
 };
 
 if (typeof module !== 'undefined' && module.exports) module.exports = api;

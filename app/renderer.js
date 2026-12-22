@@ -8373,6 +8373,13 @@ function handleControl(msg) {
     return;
   }
   if (msg.type === 'health') return;   // #163: nothing in the page draws the pass rate now
+  // PR #291 Dexter r2 R2-3: the host takes the guard when it spawns the session; a page attached before that hears it here.
+  if (msg.type === 'modelGuard') {
+    sessionModelGuard = Array.isArray(msg.modelGuard) ? msg.modelGuard.filter(k => typeof k === 'string') : null;
+    modelChoicesHtml = null;
+    renderTopBar();
+    return;
+  }
   if (msg.type === 'turn') {
     sessionTurn = msg.turn === undefined ? null : msg.turn;
     agentPauses.turnIs(sessionTurn, Date.now());     // the busy -> idle edge is where an agent Pause's timeout starts counting

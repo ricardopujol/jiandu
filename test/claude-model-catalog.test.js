@@ -354,7 +354,11 @@ test('sessionView: an unknown guard, a provider key or no catalogue is null', ()
   const v = view();
   assert.strictEqual(cat.sessionView(v, null), null);
   assert.strictEqual(cat.sessionView(v, undefined), null);
-  for (const k of cat.PROVIDER_KEYS) assert.strictEqual(cat.sessionView(v, [k]), null, k);
+  // PR #291 Dexter r2 R2-1: any key that is not a pin fails closed, a name this page has never seen included.
+  for (const k of ['ANTHROPIC_BASE_URL', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_MANTLE', 'CLAUDE_CODE_USE_NEWTHING', 'FORCE_LOGIN_METHOD', 'SOMETHING_ELSE']) {
+    assert.strictEqual(cat.sessionView(v, [k]), null, k);
+    assert.strictEqual(cat.sessionView(v, ['ANTHROPIC_DEFAULT_OPUS_MODEL', k]), null, `${k} with a pin`);
+  }
   assert.strictEqual(cat.sessionView(null, []), null);
 });
 
