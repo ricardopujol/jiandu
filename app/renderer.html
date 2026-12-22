@@ -891,9 +891,24 @@
     .chat-claude { align-self: flex-start; }
     /* #208 R1: the bubble scheme is ONE class on #chat-view (renderer.html markup). Each scheme only sets these variables; the rules after
        the schemes read them. Pick pending on the design page: B (bubbles-glass) is built; A (bubbles-solid) and C (bubbles-line) are one
-       class name away. Without a background picture every scheme falls back to the theme's own colours (the last block). */
-    #chat-view.bubbles-glass {              /* B: both dark and see-through, his a little lighter, white text */
-      --cb-claude-bg: rgba(8, 10, 16, .42); --cb-user-bg: linear-gradient(rgba(255, 255, 255, .16), rgba(255, 255, 255, .16)) rgba(8, 10, 16, .42);
+       class name away. Without a background picture every scheme falls back to the theme's own colours (the no-picture block).
+       Inside a bubble, code, lines, links and hovers follow the bubble's own text colour (--cb-code-bg / --cb-line / --cb-link, read
+       through the page's --panel / --border / --accent / --text scoped to the bubble), so a scheme is a true one-class swap (PR #295 Miguel I2). */
+    #chat-view {                            /* the defaults: the theme's own colours (no picture, or no scheme class) */
+      --cb-claude-bg: var(--chrome); --cb-user-bg: color-mix(in srgb, var(--accent) 14%, var(--chrome));
+      --cb-claude-fg: var(--text); --cb-user-fg: var(--text); --cb-border: var(--border); --cb-blur: none;
+      --cb-code-bg: var(--panel); --cb-line: var(--border); --cb-link: var(--accent);
+    }
+    #chat-view.bubbles-glass, #chat-view.bubbles-solid, #chat-view.bubbles-line {   /* over a picture: tints of the bubble's own text colour */
+      --cb-code-bg: color-mix(in srgb, currentColor 10%, transparent); --cb-line: color-mix(in srgb, currentColor 24%, transparent);
+      --cb-link: color-mix(in srgb, var(--accent) 50%, currentColor);
+    }
+    /* B: both dark and see-through, his a little lighter, white text. R7 (PR #295 Miguel I3): the darker the picture's own veil, the
+       lighter the glass may be. At Darkness 0 over a white picture white text keeps about 5:1 (Claude .6, his .68 + a .1 white wash);
+       it eases to .42 / .48 as --bg-darkness reaches 1. verify/probe-chat-view.js measures it over a white picture. */
+    #chat-view.bubbles-glass {
+      --cb-claude-bg: rgba(8, 10, 16, calc(.6 - .18 * var(--bg-darkness, 0)));
+      --cb-user-bg: linear-gradient(rgba(255, 255, 255, .1), rgba(255, 255, 255, .1)) rgba(8, 10, 16, calc(.68 - .2 * var(--bg-darkness, 0)));
       --cb-claude-fg: #fff; --cb-user-fg: #fff; --cb-border: rgba(255, 255, 255, .14); --cb-blur: blur(6px);
     }
     html[data-look-mode="light"] body.has-bg #chat-view.bubbles-glass {   /* the same idea inverted: light glass, dark text */
@@ -912,14 +927,17 @@
     body:not(.has-bg) #chat-view {          /* no picture: the theme's own fill, readable in any look */
       --cb-claude-bg: var(--chrome); --cb-user-bg: color-mix(in srgb, var(--accent) 14%, var(--chrome));
       --cb-claude-fg: var(--text); --cb-user-fg: var(--text); --cb-border: var(--border); --cb-blur: none;
+      --cb-code-bg: var(--panel); --cb-line: var(--border); --cb-link: var(--accent);
     }
     body:not(.has-bg) #chat-view.bubbles-line { --cb-claude-bg: transparent; --cb-user-bg: transparent; --cb-border: transparent; }
-    .chat-user, .chat-claude { border-color: var(--cb-border, var(--border)); backdrop-filter: var(--cb-blur, none); }
-    .chat-claude { background: var(--cb-claude-bg, var(--chrome)); color: var(--cb-claude-fg, var(--text)); box-shadow: inset 2px 0 0 var(--cb-claude-edge, transparent); }
-    .chat-user { background: var(--cb-user-bg, var(--chrome)); color: var(--cb-user-fg, var(--text)); box-shadow: inset -2px 0 0 var(--cb-user-edge, transparent); }
-    /* the bubble's secondary text (who, quotes, the code bar) follows the bubble's own text colour, not the page's */
-    .chat-claude { --dim: color-mix(in srgb, var(--cb-claude-fg, var(--text)) 66%, transparent); }
-    .chat-user { --dim: color-mix(in srgb, var(--cb-user-fg, var(--text)) 66%, transparent); }
+    .chat-user, .chat-claude { border-color: var(--cb-border); backdrop-filter: var(--cb-blur); }
+    .chat-claude { background: var(--cb-claude-bg); color: var(--cb-claude-fg); box-shadow: inset 2px 0 0 var(--cb-claude-edge, transparent); }
+    .chat-user { background: var(--cb-user-bg); color: var(--cb-user-fg); box-shadow: inset -2px 0 0 var(--cb-user-edge, transparent); }
+    /* everything inside a bubble (who, quotes, code, the code bar, links, Copy and its hover) reads the bubble's colours, not the page's */
+    .chat-claude { --text: var(--cb-claude-fg); --dim: color-mix(in srgb, var(--cb-claude-fg) 66%, transparent); }
+    .chat-user { --text: var(--cb-user-fg); --dim: color-mix(in srgb, var(--cb-user-fg) 66%, transparent); }
+    .chat-claude, .chat-user { --panel: var(--cb-code-bg); --border: var(--cb-line); --accent: var(--cb-link); }
+    .chat-pre { color: inherit; }
     .chat-who { font-size: 11px; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; color: var(--dim); margin-bottom: 2px; }
     .chat-text, .chat-p { white-space: pre-wrap; margin: 0 0 8px; }
     .chat-body > :last-child { margin-bottom: 0; }

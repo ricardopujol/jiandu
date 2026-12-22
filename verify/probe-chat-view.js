@@ -178,6 +178,19 @@ const doChat = (app, what, args = {}) => view(app, 'chatDo', { what, ...args });
 const screenOf = async (app) => { const r = await view(app, 'gitScreen'); return r && r.ok ? String(r.text) : ''; };
 const shoot = (app, name) => command(app, { cmd: 'screenshot', file: path.join(shots, `${name}.png`) });
 
+// PR #295: colours as Chromium computes them ("rgb(...)", "rgba(...)", "color(srgb r g b / a)"), and WCAG contrast between two
+const parseColour = (s) => {
+  const t = String(s || '');
+  let m = t.match(/^rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?\)$/);
+  if (m) return { r: +m[1], g: +m[2], b: +m[3], a: m[4] === undefined ? 1 : +m[4] };
+  m = t.match(/^color\(srgb ([\d.e-]+) ([\d.e-]+) ([\d.e-]+)(?: \/ ([\d.e-]+))?\)$/);
+  if (m) return { r: +m[1] * 255, g: +m[2] * 255, b: +m[3] * 255, a: m[4] === undefined ? 1 : +m[4] };
+  return null;
+};
+const over = (top, under) => ({ r: top.r * top.a + under.r * (1 - top.a), g: top.g * top.a + under.g * (1 - top.a), b: top.b * top.a + under.b * (1 - top.a), a: 1 });
+const lum = (c) => { const f = (v) => { const x = v / 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b); };
+const contrast = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+
 const filler = (n) => { let s = ''; let i = 0; while (s.length < n) s += `word${i++} `; return s.slice(0, n).trim(); };
 const PROMPT = 'please run the tests and tell me what failed';
 const TOOL_MARK = 'TOOLLINE-should-never-show';
@@ -267,6 +280,15 @@ async function main() {
   }
   await sleep(300);
   await shoot(app, '1-chat');
+  // PR #295 Miguel L5: with no picture the bubbles take the theme's own fill (no glass, no blur). The picture classes are taken off for
+  // this one look (a probe action) and put back.
+  await doChat(app, 'noBg', { on: true });
+  await sleep(300);
+  const plainLook = await chat(app);
+  check('L5: with no picture the bubbles are the theme\'s own fill: no glass, no blur', !!plainLook && plainLook.hasBg === false && plainLook.bubbleBoxes.length > 0
+    && plainLook.bubbleBoxes.every(b => b.blur === 'none' && (parseColour(b.bg) || { a: 0 }).a === 1), JSON.stringify(plainLook && plainLook.bubbleBoxes.map(b => [b.bg, b.blur])));
+  await shoot(app, 'chat-no-bg');
+  await doChat(app, 'noBg', { on: false });
 
   // C -----------------------------------------------------------------------------
   const code = await doChat(app, 'copy', { label: 'this code' });
@@ -463,6 +485,62 @@ async function main() {
       JSON.stringify(glass(darkNow).map(b => [b.color, b.blur, b.bg])));
     await sleep(600);
     await shoot(app, 'chat-bg-dark');
+
+    // PR #295 Miguel I2: every scheme is a true one-class swap, in a dark and a light look: inside a bubble a code block's text is the
+    // bubble's own text colour on a faint tint of it, and a link is never the bubble's own fill. In A (opaque) the code text's contrast
+    // on the bubble is measured.
+    const schemes = async (look) => {
+      for (const cls of ['bubbles-glass', 'bubbles-solid', 'bubbles-line']) {
+        await doChat(app, 'scheme', { cls });
+        await sleep(200);
+        const c = await chat(app);
+        const withCode = (c && c.bubbleBoxes || []).filter(b => b.pre);
+        const ok = withCode.length > 0 && withCode.every(b => {
+          const fg = parseColour(b.pre.color);
+          const tint = parseColour(b.pre.boxBg);
+          const own = parseColour(b.color);
+          const fill = parseColour(b.bg);
+          const followsText = !!fg && !!own && Math.abs(fg.r - own.r) + Math.abs(fg.g - own.g) + Math.abs(fg.b - own.b) < 3;
+          const faint = !!tint && tint.a <= 0.2;
+          const readable = !fill || fill.a < 1 || contrast(fg, fill) >= 4.5;
+          return followsText && faint && readable;
+        });
+        check(`I2: ${look} look, ${cls}: code inside a bubble follows the bubble (its text colour on a faint tint, readable on an opaque fill)`, ok,
+          JSON.stringify(withCode.map(b => [b.cls.replace('chat-msg ', ''), b.bg, b.color, b.pre])));
+        if (cls === 'bubbles-solid') await shoot(app, `chat-scheme-a-${look}`);
+        if (cls === 'bubbles-line') await shoot(app, `chat-scheme-c-${look}`);
+      }
+      await doChat(app, 'scheme', { cls: 'bubbles-glass' });
+    };
+    await schemes('dark');
+    await view(app, 'bgStyle', { action: 'set-mode', mode: 'light' });
+    await waitFor(async () => { const c = await chat(app); return c && c.lookMode === 'light' ? c : null; }, 15000);
+    await schemes('light');
+    await view(app, 'bgStyle', { action: 'set-mode', mode: 'dark' });
+    await waitFor(async () => { const c = await chat(app); return c && c.lookMode !== 'light' ? c : null; }, 15000);
+
+    // R7 (PR #295 Miguel I3): over a WHITE picture at Darkness 0 (no veil), white text on the dark glass keeps at least 4.5:1. The
+    // bubble's fill (and his white wash) is laid over white the way the page paints it, and the contrast measured on the result.
+    const white = path.join(media, 'white.png');
+    if (ff(['-f', 'lavfi', '-i', 'color=c=white:s=1280x720', '-frames:v', '1', white])) {
+      await view(app, 'bgStyle', { action: 'set-background', path: white });
+      await waitFor(async () => { const b = await bgState(); return b && b.bgImage.includes('white.png') ? b : null; }, 15000);
+      await view(app, 'bgStyle', { action: 'set-look', look: { darkness: 0 } });
+      const clear = await waitFor(async () => { const b = await bgState(); return b && b.veil === 0 ? b : null; }, 15000);
+      await sleep(600);
+      const onWhite = await chat(app);
+      const W = { r: 255, g: 255, b: 255, a: 1 };
+      const measured = (onWhite && onWhite.bubbleBoxes || []).map(b => {
+        let under = over(parseColour(b.bg) || { r: 0, g: 0, b: 0, a: 0 }, W);
+        const wash = String(b.bgImage).match(/rgba\(([\d.]+), ([\d.]+), ([\d.]+), ([\d.]+)\)/);
+        if (wash) under = over({ r: +wash[1], g: +wash[2], b: +wash[3], a: +wash[4] }, under);
+        return { cls: b.cls.replace('chat-msg ', ''), ratio: Math.round(contrast(parseColour(b.color), under) * 100) / 100 };
+      });
+      check('R7: the picture is white and Darkness is 0 (no veil)', !!clear, JSON.stringify(clear && clear.veil));
+      check('R7: white text on the dark glass over a white picture is at least 4.5:1, his bubble and Claude\'s', measured.length > 0 && measured.every(m => m.ratio >= 4.5),
+        JSON.stringify(measured));
+      await shoot(app, 'chat-bg-white');
+    } else console.log('SKIP  R7: ffmpeg could not make the white picture');
   }
 
   // J (#172) ------------------------------------------------------------------------
@@ -535,6 +613,25 @@ async function main() {
   await command(app, { cmd: 'key', key: '0', modifiers: ['control'] });
   await waitFor(async () => { const c = await chat(app); return c && c.chatZoom === 100 ? c : null; }, 3000);
   await view(app, 'fontsSet', { settings: { chatZoom: null } });      // the app under test's own UI-state folder: put the field back to unset
+
+  // R8 (PR #295 Miguel M2) -----------------------------------------------------------
+  // The log has no scrollbar and the keyboard is in the type box: its PageUp / PageDown page the log, Ctrl+Home / Ctrl+End (box empty) jump.
+  await doChat(app, 'clearInput');
+  await doChat(app, 'scrollBottom');
+  const up = await doChat(app, 'inputKey', { key: 'PageUp' });
+  check('R8: PageUp in the type box pages the log up (the keyboard stays in the box)', !!up.ok && up.handled && up.after < up.before && up.active === 'chat-input', JSON.stringify(up));
+  const down = await doChat(app, 'inputKey', { key: 'PageDown' });
+  check('R8: PageDown pages it back down', !!down.ok && down.handled && down.after > down.before, JSON.stringify(down));
+  const home = await doChat(app, 'inputKey', { key: 'Home', ctrl: true });
+  check('R8: Ctrl+Home with the box empty goes to the top of the log', !!home.ok && home.handled && home.after === 0 && home.max > 0, JSON.stringify(home));
+  const end = await doChat(app, 'inputKey', { key: 'End', ctrl: true });
+  check('R8: Ctrl+End goes back to the bottom', !!end.ok && end.handled && Math.abs(end.after - end.max) <= 1, JSON.stringify(end));
+  // and a REAL key (sent through the window, not dispatched in the page): nothing else on the page takes PageUp first
+  const beforeReal = (await doChat(app, 'inputKey', { key: 'Shift' })).after;
+  await command(app, { cmd: 'key', key: 'PageUp', modifiers: [] });
+  await sleep(300);
+  const afterReal = (await doChat(app, 'inputKey', { key: 'Shift' })).after;
+  check('R8: a real PageUp keypress in the type box pages the log up', afterReal < beforeReal, JSON.stringify({ beforeReal, afterReal }));
 
   // G ------------------------------------------------------------------------------
   const count = (await chat(app)).bubbles.length;
