@@ -120,6 +120,13 @@
     }
     html[data-look-mode="light"] body.has-custom-bg #bg::after { opacity: var(--bg-darkness); }
 
+    /* #226 L1 (pick pending; B built): lean mode shows no picture and no video. #bg is one flat colour, the app colour made dark
+       (about a third app colour, the rest near-black), with no veil over it. The video is unloaded by renderer.js (bg-media-display
+       'unload'), not only hidden here. THE ONE RULE for the colour: A = var(--bg); B = the mix below; C = #0d0e12 for every project. */
+    body.lean { --lean-colour: color-mix(in srgb, var(--bg) 32%, #07080b); }
+    body.lean #bg { background-image: none !important; background-color: var(--lean-colour); }
+    body.lean #bg::after, body.lean #bg > .bg-video { display: none; }
+
     /* The unfocused-window dim: the window you are NOT typing into goes dark,
        so the one you are is unmistakable. Below the attention cue's z-index on
        purpose -- that cue exists for unfocused windows and must stay bright. */

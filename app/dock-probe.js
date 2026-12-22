@@ -1581,8 +1581,12 @@ function install() {
           barVisible: visible(document.getElementById('terminal-bar')),
           webgl: !!webglAddon, termRect: rectOf(document.getElementById('termwrap')), page: { width: window.innerWidth, height: window.innerHeight },
           buffer: { length: buf.length, baseY: buf.baseY, cols: term.cols, rows: term.rows },
-          bg: { cssImage: bgEl.style.backgroundImage, still: bgStillEl ? { width: bgStillEl.width, height: bgStillEl.height } : null,
-            video: bgVideoEl ? { paused: bgVideoEl.paused, currentTime: bgVideoEl.currentTime } : null, hasBg: document.body.classList.contains('has-bg') },
+          // #226 L1: what #bg PAINTS (the computed image and colour, the veil's display) and the video's file, so lean's colour
+          // and its unloaded video are measured, not assumed
+          bg: { cssImage: bgEl.style.backgroundImage, shownImage: getComputedStyle(bgEl).backgroundImage, colour: getComputedStyle(bgEl).backgroundColor,
+            veilDisplay: getComputedStyle(bgEl, '::after').display,
+            video: bgVideoEl ? { paused: bgVideoEl.paused, currentTime: bgVideoEl.currentTime, src: bgVideoEl.getAttribute('src'), readyState: bgVideoEl.readyState,
+              shown: getComputedStyle(bgVideoEl).display !== 'none' } : null, hasBg: document.body.classList.contains('has-bg') },
           look: { accent: cs.getPropertyValue('--accent').trim(), bg: cs.getPropertyValue('--bg').trim(), text: cs.getPropertyValue('--text').trim() },
           termTheme: term.options.theme ? { background: term.options.theme.background || null, foreground: term.options.theme.foreground || null } : null,
           typedFocus: !!(term.element && term.element.contains(document.activeElement)), focusId: (document.activeElement && document.activeElement.id) || '',
@@ -1632,7 +1636,7 @@ function install() {
           bg: {
             plainColour: plainColourOn, hasPlainClass: document.body.classList.contains('has-plain-colour'),
             hasBg: document.body.classList.contains('has-bg'), hasCustomBg: document.body.classList.contains('has-custom-bg'),
-            video: !!bgVideoEl, still: !!bgStillEl, image: bgEl.style.backgroundImage,
+            video: !!bgVideoEl, still: false, image: bgEl.style.backgroundImage,
             color: getComputedStyle(bgEl).backgroundColor, veil: parseFloat(getComputedStyle(bgEl, '::after').opacity),
             appColor: css.getPropertyValue('--bg').trim(), darkness: css.getPropertyValue('--bg-darkness').trim(),
             veilColor: getComputedStyle(bgEl, '::after').backgroundColor,

@@ -29,26 +29,31 @@ const bool = (fn) => {
   }
 };
 
-/** { minimised, hidden, onBattery }, each a boolean or null when it can't be told. */
-function readPlayback({ win, powerMonitor } = {}) {
+/**
+ * { minimised, hidden, onBattery, videosPaused }: the first three a boolean or null when they can't be told. videosPaused is main's
+ * OWN state (the switch in Jiandu Home's Machine tab, #213), so it is never unknown: only a getter answering a real `true` is paused.
+ */
+function readPlayback({ win, powerMonitor, videosPaused } = {}) {
   const live = !!win && !(typeof win.isDestroyed === 'function' && win.isDestroyed());
   return {
     minimised: live && typeof win.isMinimized === 'function' ? bool(() => win.isMinimized()) : null,
     hidden: live && typeof win.isVisible === 'function' ? bool(() => !win.isVisible()) : null,
     onBattery: powerMonitor && typeof powerMonitor.isOnBatteryPower === 'function'
       ? bool(() => powerMonitor.isOnBatteryPower()) : null,
+    videosPaused: typeof videosPaused === 'function' && bool(videosPaused) === true,
   };
 }
 
-const same = (a, b) => !!a && !!b && a.minimised === b.minimised && a.hidden === b.hidden && a.onBattery === b.onBattery;
+const same = (a, b) => !!a && !!b && a.minimised === b.minimised && a.hidden === b.hidden && a.onBattery === b.onBattery
+  && a.videosPaused === b.videosPaused;
 
 /**
  * `isSender` and `send` as in avatar-bridge: the window is a shell of tab views,
  * so "from this window" means "from one of its views", and a push goes to every
  * view. A push happens only when the state actually changed.
  */
-function registerPlaybackHandlers({ ipcMain, win, powerMonitor, isSender, send, winOf }) {
-  if (typeof winOf === 'function') return registerPlaybackForWindows({ ipcMain, powerMonitor, isSender, winOf });
+function registerPlaybackHandlers({ ipcMain, win, powerMonitor, isSender, send, winOf, videosPaused }) {
+  if (typeof winOf === 'function') return registerPlaybackForWindows({ ipcMain, powerMonitor, isSender, winOf, videosPaused });
   let last = readPlayback({ win, powerMonitor });
   const fromWindow = (e) => !!e && typeof isSender === 'function' && isSender(e.sender) === true;
 
@@ -71,18 +76,21 @@ function registerPlaybackHandlers({ ipcMain, win, powerMonitor, isSender, send, 
 /**
  * The several-windows form (`winOf(sender)` names the window of the asking page): the channel is registered ONCE and `watch(win, send)` is
  * called for each window as it is made; each window has its own `last`, a push goes through that window's own `send`, and a battery
- * change re-checks every watched window. Returns `{ watch }`, whose `watch` returns the unwatch function.
+ * change re-checks every watched window. Returns `{ watch, recheck }`, whose `watch` returns the unwatch function.
+ * `videosPaused()` is main's pause (#213, app/video-pause.js): `recheck()` after it changes pushes it to every watched window, and a
+ * window watched later reads it at its page's first ask (V3: a window opened while paused comes up paused).
  */
-function registerPlaybackForWindows({ ipcMain, powerMonitor, isSender, winOf }) {
+function registerPlaybackForWindows({ ipcMain, powerMonitor, isSender, winOf, videosPaused }) {
   const watched = new Map();      // win -> { last, send }
   const fromWindow = (e) => !!e && typeof isSender === 'function' && isSender(e.sender) === true;
+  const read = (win) => readPlayback({ win, powerMonitor, videosPaused });
 
-  ipcMain.handle(GET_CHANNEL, (e) => (fromWindow(e) ? readPlayback({ win: winOf(e.sender), powerMonitor }) : null));
+  ipcMain.handle(GET_CHANNEL, (e) => (fromWindow(e) ? read(winOf(e.sender)) : null));
 
   const check = (win) => {
     const rec = watched.get(win);
     if (!rec) return;
-    const now = readPlayback({ win, powerMonitor });
+    const now = read(win);
     if (same(now, rec.last)) return;
     rec.last = now;
     try { rec.send(PUSH_CHANNEL, now); } catch { /* the window is going away */ }
@@ -94,7 +102,7 @@ function registerPlaybackForWindows({ ipcMain, powerMonitor, isSender, winOf }) 
 
   return {
     watch(win, send) {
-      watched.set(win, { last: readPlayback({ win, powerMonitor }), send });
+      watched.set(win, { last: read(win), send });
       const events = ['minimize', 'restore', 'show', 'hide'];
       const onEvent = () => check(win);
       if (win && typeof win.on === 'function') for (const ev of events) win.on(ev, onEvent);
@@ -103,6 +111,7 @@ function registerPlaybackForWindows({ ipcMain, powerMonitor, isSender, winOf }) 
         if (win && typeof win.removeListener === 'function') for (const ev of events) win.removeListener(ev, onEvent);
       };
     },
+    recheck: checkAll,
     watchedCount: () => watched.size,
   };
 }
