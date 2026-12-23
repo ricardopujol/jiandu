@@ -59,7 +59,8 @@ test('the page holds every element the renderer wires', () => {
 // these only pin the wiring no probe step names (PR #295 Miguel L7: kept to the minimum).
 test('#208 #206: one scheme class on #chat-view, and the working line gets its task from the chat and the CLI\'s status', () => {
   const cls = (HTML.match(/<div id="chat-view" class="([^"]*)"/) || [])[1];
-  assert.ok(['bubbles-glass', 'bubbles-solid', 'bubbles-line'].includes(cls), `one scheme class on #chat-view, got ${cls}`);
+  assert.strictEqual(cls, 'bubbles-solid', 'R1 decided 2026-12-23: Ricardo picked "A" (Claude black, him white)');
+  for (const alt of ['bubbles-glass', 'bubbles-line']) assert.match(HTML, new RegExp(`#chat-view\\.${alt}\\s*\\{`), `${alt} stays a one-class alternative`);
   assert.match(RENDERER, /doing: chatData\.doing, program: programRoot/);
   assert.match(RENDERER, /msg\.type === 'chat-doing'/, 'the small task frame (PR #295 Miguel I1)');
 });

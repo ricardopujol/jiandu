@@ -276,7 +276,7 @@ async function main() {
     check('R2: his on the right, Claude\'s on the left', !!u && !!c && Math.abs((u.rect.left + u.rect.width) - (on.logRect.left + on.logRect.width - 14)) <= 2
       && Math.abs(c.rect.left - (on.logRect.left + 14)) <= 2, JSON.stringify({ u: u && u.rect, c: c && c.rect, log: on.logRect }));
     check('R3: the log draws no scrollbar', on.logGutter === 0 && on.logScrollbarWidth === 'none', JSON.stringify({ gutter: on.logGutter, sw: on.logScrollbarWidth }));
-    check('R1: #chat-view carries one bubble scheme class', /^bubbles-(glass|solid|line)$/.test(on.viewClass), on.viewClass);
+    check('R1: #chat-view carries Ricardo\'s pick, A (bubbles-solid), as its one scheme class', on.viewClass === 'bubbles-solid', on.viewClass);
   }
   await sleep(300);
   await shoot(app, '1-chat');
@@ -473,18 +473,43 @@ async function main() {
     check('I: a light look is on', !!light, JSON.stringify(await chat(app).then(c => c && c.lookMode)));
     seeThrough('a picture, in a light look', light);
     await sleep(600);
-    // #208 R1 (B, dark glass): over a picture a light look's bubbles are light glass with dark text, a dark look's dark glass with white text
+    // #208 R1, decided 2026-12-23: Ricardo picked A. Over a picture, in a light look and a dark look alike, Claude's bubble is black
+    // with light text and his is white with dark text, opaque, no blur, readable (>= 4.5:1). B (glass) is still checked as the
+    // one-class alternative: light glass with dark text in a light look, dark glass with white text in a dark look.
     const glass = (c) => (c && c.bubbleBoxes ? c.bubbleBoxes : []);
+    const solidOk = (c) => {
+      const boxes = glass(c);
+      const claude = boxes.filter(b => b.cls.includes('chat-claude'));
+      const his = boxes.filter(b => b.cls.includes('chat-user'));
+      const readable = (b) => { const fg = parseColour(b.color); const bg = parseColour(b.bg); return !!fg && !!bg && bg.a === 1 && contrast(fg, bg) >= 4.5; };
+      return claude.length > 0 && his.length > 0
+        && claude.every(b => b.bg === 'rgb(11, 12, 16)' && b.color === 'rgb(244, 245, 247)')
+        && his.every(b => b.bg === 'rgb(244, 245, 247)' && b.color === 'rgb(11, 12, 16)')
+        && boxes.every(b => !/blur/.test(b.blur) && readable(b));
+    };
     const lightNow = await chat(app);
-    check('R1: a light look over a picture: light glass, dark text, blurred', glass(lightNow).length > 0 && glass(lightNow).every(b => b.color === 'rgb(17, 17, 17)' && /blur/.test(b.blur)),
-      JSON.stringify(glass(lightNow).map(b => [b.color, b.blur])));
+    check('R1 (A): a light look over a picture: Claude black, his white, opaque, no blur, readable', solidOk(lightNow),
+      JSON.stringify(glass(lightNow).map(b => [b.cls.replace('chat-msg ', ''), b.bg, b.color, b.blur])));
     await shoot(app, 'chat-bg-light');
+    await doChat(app, 'scheme', { cls: 'bubbles-glass' });
+    await sleep(200);
+    const lightGlass = await chat(app);
+    check('R1 (B, the alternative): a light look over a picture: light glass, dark text, blurred', glass(lightGlass).length > 0 && glass(lightGlass).every(b => b.color === 'rgb(17, 17, 17)' && /blur/.test(b.blur)),
+      JSON.stringify(glass(lightGlass).map(b => [b.color, b.blur])));
+    await doChat(app, 'scheme', { cls: 'bubbles-solid' });
     await view(app, 'bgStyle', { action: 'set-mode', mode: 'dark' });
     const darkNow = await waitFor(async () => { const c = await chat(app); return c && c.lookMode !== 'light' ? c : null; }, 15000);
-    check('R1: a dark look over a picture: dark glass, white text, blurred', glass(darkNow).length > 0 && glass(darkNow).every(b => b.color === 'rgb(255, 255, 255)' && /blur/.test(b.blur)),
-      JSON.stringify(glass(darkNow).map(b => [b.color, b.blur, b.bg])));
     await sleep(600);
+    const darkSolid = await chat(app);
+    check('R1 (A): a dark look over a picture: Claude black, his white, opaque, no blur, readable', !!darkNow && solidOk(darkSolid),
+      JSON.stringify(glass(darkSolid).map(b => [b.cls.replace('chat-msg ', ''), b.bg, b.color, b.blur])));
     await shoot(app, 'chat-bg-dark');
+    await doChat(app, 'scheme', { cls: 'bubbles-glass' });
+    await sleep(200);
+    const darkGlass = await chat(app);
+    check('R1 (B, the alternative): a dark look over a picture: dark glass, white text, blurred', glass(darkGlass).length > 0 && glass(darkGlass).every(b => b.color === 'rgb(255, 255, 255)' && /blur/.test(b.blur)),
+      JSON.stringify(glass(darkGlass).map(b => [b.color, b.blur, b.bg])));
+    await doChat(app, 'scheme', { cls: 'bubbles-solid' });
 
     // PR #295 Miguel I2: every scheme is a true one-class swap, in a dark and a light look: inside a bubble a code block's text is the
     // bubble's own text colour on a faint tint of it, and a link is never the bubble's own fill. In A (opaque) the code text's contrast
@@ -510,7 +535,7 @@ async function main() {
         if (cls === 'bubbles-solid') await shoot(app, `chat-scheme-a-${look}`);
         if (cls === 'bubbles-line') await shoot(app, `chat-scheme-c-${look}`);
       }
-      await doChat(app, 'scheme', { cls: 'bubbles-glass' });
+      await doChat(app, 'scheme', { cls: 'bubbles-solid' });     // back to the default (A)
     };
     await schemes('dark');
     await view(app, 'bgStyle', { action: 'set-mode', mode: 'light' });
@@ -527,6 +552,7 @@ async function main() {
       await waitFor(async () => { const b = await bgState(); return b && b.bgImage.includes('white.png') ? b : null; }, 15000);
       await view(app, 'bgStyle', { action: 'set-look', look: { darkness: 0 } });
       const clear = await waitFor(async () => { const b = await bgState(); return b && b.veil === 0 ? b : null; }, 15000);
+      await doChat(app, 'scheme', { cls: 'bubbles-glass' });     // R7 measures B, the see-through alternative (A is opaque)
       await sleep(600);
       const onWhite = await chat(app);
       const W = { r: 255, g: 255, b: 255, a: 1 };
@@ -540,6 +566,7 @@ async function main() {
       check('R7: white text on the dark glass over a white picture is at least 4.5:1, his bubble and Claude\'s', measured.length > 0 && measured.every(m => m.ratio >= 4.5),
         JSON.stringify(measured));
       await shoot(app, 'chat-bg-white');
+      await doChat(app, 'scheme', { cls: 'bubbles-solid' });
     } else console.log('SKIP  R7: ffmpeg could not make the white picture');
   }
 
