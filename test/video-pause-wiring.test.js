@@ -62,17 +62,16 @@ test('an unloaded video (no src) never counts as a broken one', () => {
 });
 
 test('#226 L1: lean paints the lean colour on #bg in ONE rule, and no picture, video or veil shows', () => {
-  assert.match(HTML, /body\.lean #bg \{ background-image: none !important; background-color: var\(--lean-colour, color-mix\(in srgb, var\(--bg\) 32%, #07080b\)\); \}/);
+  assert.match(HTML, /body\.lean #bg \{ background-image: none !important; background-color: var\(--lean-colour, var\(--bg\)\); \}/, 'A: the flat app colour');
   assert.match(HTML, /body\.lean #bg::after, body\.lean #bg > \.bg-video[^{]*\{ display: none; \}/);
 });
 
 test('V5 (Dexter 2, Miguel G3): the lean colour comes from the guarded leanColourOf, not a CSS mix per look mode', () => {
   // the CSS mix toward #f4f4f6 took #767676 on #ffffff to 4.26:1; the guard lives in JS, so no CSS rule sets --lean-colour
   assert.doesNotMatch(HTML, /--lean-colour:/, 'renderer.js sets it; the CSS only reads it');
-  assert.match(RENDERER, /bgMedia\.leanColourOf\(theme, document\.documentElement\.getAttribute\('data-look-mode'\) === 'light'\)/);
+  assert.match(RENDERER, /bgMedia\.leanColourOf\(theme\)/);
   assert.match(RENDERER, /root\.setProperty\('--lean-colour', hex\)/);
   assert.match(RENDERER, /function paintPlainColour\(theme\) \{[\s\S]*?paintLeanColour\(theme\);\s*\}/, 'every theme paints it');
-  assert.match(RENDERER, /setAttribute\('data-look-mode'[^\n]*\n\s*if \(lastTheme\) paintLeanColour\(lastTheme\);/, 'a mode change paints it');
 });
 
 test('V4 (Dexter 1, Miguel Y1): the pause holds an animated picture on a canvas still, and every pause change re-decides the image', () => {

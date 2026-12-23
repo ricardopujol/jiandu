@@ -120,11 +120,11 @@
     }
     html[data-look-mode="light"] body.has-custom-bg #bg::after { opacity: var(--bg-darkness); }
 
-    /* #226 L1 (pick pending; B built): lean mode shows no picture and no video. #bg is one flat colour, the project's colour made dark
-       (about a third of it, the rest near-black; near-white for a light look), with no veil over it. The video is unloaded by
-       renderer.js (bg-media-display 'unload'), not only hidden here. The colour is --lean-colour, which renderer.js sets from the theme
-       through Plain colour's readability guard (bg-media-display leanColourOf, V5); the mix here is only the fallback for no theme. */
-    body.lean #bg { background-image: none !important; background-color: var(--lean-colour, color-mix(in srgb, var(--bg) 32%, #07080b)); }
+    /* #226 L1 (Ricardo's pick "A", 2026-12-23): lean mode shows no picture and no video. #bg is the FLAT app colour, not darkened, with
+       no veil over it. The video is unloaded by renderer.js (bg-media-display 'unload'), not only hidden here. The colour is
+       --lean-colour, which renderer.js sets from the theme through Plain colour's readability guard (bg-media-display leanColourOf, V5);
+       var(--bg) here is only the fallback for no theme. */
+    body.lean #bg { background-image: none !important; background-color: var(--lean-colour, var(--bg)); }
     body.lean #bg::after, body.lean #bg > .bg-video, body.lean #bg > .bg-still { display: none; }
 
     /* The unfocused-window dim: the window you are NOT typing into goes dark,

@@ -21,7 +21,7 @@
  *   5  the button always wins: Back to normal during a night stays normal; and a night starting while it is on by hand
  *      leaves it on when the night ends
  *   6  a working agent shows as a still portrait in the corner (no video, no animation) and the roster panel is not drawn
- *   2  (#226 L1) lean paints no picture: #bg is the lean colour (the app colour made dark), no veil, focused or not
+ *   2  (#226 L1, Ricardo's "A") lean paints no picture: #bg is the flat app colour (through the readability guard), no veil, focused or not
  *   7  (#226 L1, replaces the 2026-10-09 focused-and-no-night rule) while lean a GIF is not painted and a webm is UNLOADED (no src),
  *      focused or not; back to normal, both come back and the video plays
  *   8  the memory / CPU table: normal vs lean, per process type, on one busy tab and on three busy tabs
@@ -305,13 +305,12 @@ async function main() {
   if (!lean) return;
   check('2: the terminal fills the page', lean.termRect.left <= 1 && lean.termRect.top <= 1 && lean.termRect.width >= lean.page.width - 2 && lean.termRect.height >= lean.page.height - 2,
     JSON.stringify({ rect: lean.termRect, page: lean.page }));
-  // #226 L1 (replaces the 2026-10-09 focused-and-no-night rule): lean shows no picture at all, focused or not; #bg paints the lean
-  // colour (the app colour made dark) with no veil over it
-  check('2: lean paints no picture (the generated art is not shown) and #bg is the lean colour, not the app colour, with no veil',
-    !!lean && lean.bg.shownImage === 'none' && lean.bg.colour !== 'rgba(0, 0, 0, 0)' && lean.bg.colour !== n0.bg.colour && lean.bg.veilDisplay === 'none',
+  // #226 L1 (replaces the 2026-10-09 focused-and-no-night rule; Ricardo's pick "A"): lean shows no picture at all, focused or not;
+  // #bg paints the flat app colour with no veil over it
+  check('2: lean paints no picture (the generated art is not shown) and #bg is painted, with no veil',
+    !!lean && lean.bg.shownImage === 'none' && lean.bg.colour !== 'rgba(0, 0, 0, 0)' && lean.bg.veilDisplay === 'none',
     JSON.stringify({ normal: n0.bg, lean: lean.bg }));
-  // the terminal's text must read on the lean colour (this probe's project has a LIGHT look: B's near-black mix made it a mid grey
-  // under dark text, so a light look mixes toward near-white)
+  // the terminal's text must read on the lean colour (the V5 guard)
   const rgbOf = (v) => {
     const m = /^rgba?\((\d+), (\d+), (\d+)/.exec(v || '');
     if (m) return m.slice(1, 4).map(Number);
@@ -326,6 +325,12 @@ async function main() {
   const ratio = fg && ground ? (Math.max(lum(fg), lum(ground)) + 0.05) / (Math.min(lum(fg), lum(ground)) + 0.05) : null;
   check('2: the terminal\'s text reads on the lean colour (4.5:1 at least)', ratio !== null && ratio >= 4.5,
     JSON.stringify({ text: lean.termTheme && lean.termTheme.foreground, ground: lean.bg.colour, ratio: ratio && Number(ratio.toFixed(2)) }));
+  // "A": it IS the app colour, unless the guard had to give Plain colour's own because the text would not read on it
+  const appRgb = rgbOf(lean.look && lean.look.bg);
+  const appRatio = fg && appRgb ? (Math.max(lum(fg), lum(appRgb)) + 0.05) / (Math.min(lum(fg), lum(appRgb)) + 0.05) : null;
+  check('2: A: the lean colour is the flat app colour (or the guard\'s, only when the text would not read on it)',
+    !!ground && !!appRgb && (ground.every((v, i) => Math.abs(v - appRgb[i]) <= 1) || (appRatio !== null && appRatio < 4.5)),
+    JSON.stringify({ ground: lean.bg.colour, app: lean.look && lean.look.bg, appRatio: appRatio && Number(appRatio.toFixed(2)) }));
   await blurWin(app);
   await sleep(600);
   const leanBlur = await leanPage(app);

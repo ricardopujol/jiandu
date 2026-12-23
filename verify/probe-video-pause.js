@@ -375,8 +375,8 @@ async function main() {
   check('6: lean in every window: its video is UNLOADED (no src, nothing decoded) and not shown', leans.every((l) => !!l && l.bg.video.readyState === 0 && l.bg.video.shown === false),
     JSON.stringify(leans.map((l) => l && l.bg.video)));
   const lp = leans[0];
-  // B: 32% of P's app colour #2a1a40 over #07080b -> rgb(18, 14, 28) (color-mix in srgb, rounded)
-  const want = [0x2a, 0x1a, 0x40].map((c, i) => Math.round(c * 0.32 + [0x07, 0x08, 0x0b][i] * 0.68));
+  // Ricardo's pick "A" (2026-12-23): the FLAT app colour, P's #2a1a40 -> rgb(42, 26, 64)
+  const want = [0x2a, 0x1a, 0x40];
   // Chromium reports a computed color-mix as `color(srgb r g b)` (0..1), a plain colour as rgb()
   const rgbOf = (v) => {
     const m = /^rgba?\((\d+), (\d+), (\d+)/.exec(v || '');
@@ -385,7 +385,7 @@ async function main() {
     return c ? c.slice(1, 4).map((x) => Math.round(Number(x) * 255)) : [];
   };
   const got = lp ? rgbOf(lp.bg.colour) : [];
-  check('6: P\'s #bg is the lean colour (B: its app colour made dark), with no picture and no veil',
+  check('6: P\'s #bg is the lean colour (A: its flat app colour), with no picture and no veil',
     !!lp && lp.bg.shownImage === 'none' && lp.bg.veilDisplay === 'none' && got.length === 3 && got.every((v, i) => Math.abs(v - want[i]) <= 1),
     JSON.stringify({ colour: lp && lp.bg.colour, want: `rgb(${want.join(', ')})`, image: lp && lp.bg.shownImage, veil: lp && lp.bg.veilDisplay }));
   const lShot = await command(app, { cmd: 'screenshot', file: path.join(shots, 'window-lean-colour.png'), window: p.root });

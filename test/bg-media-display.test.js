@@ -281,28 +281,35 @@ const lum = (hex) => { const n = parseInt(hex.slice(1), 16); return 0.2126 * lin
 const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
 const themeOf = (bg, fg) => ({ chrome: { bg }, terminal: { background: bg, foreground: fg } });
 
-test('V5: the lean colour is the terminal colour mixed 32% into near-black (dark) or near-white (light)', () => {
+test('L1 "A" (Ricardo, 2026-12-23): the lean colour is the FLAT app colour, dark or light, not darkened', () => {
   const { leanColourOf } = require('../app/bg-media-display');
-  assert.strictEqual(leanColourOf(themeOf('#2a1a40', '#e6e6e6'), false), '#120e1c');
-  assert.strictEqual(leanColourOf(themeOf('#d0d4dc', '#202020'), true), '#e8eaee');
-  assert.strictEqual(leanColourOf(null, false), null, 'no theme: no colour (the CSS fallback paints)');
-  assert.strictEqual(leanColourOf({ chrome: { bg: 'red' } }, true), null);
+  assert.strictEqual(leanColourOf(themeOf('#2a1a40', '#e6e6e6')), '#2a1a40');
+  assert.strictEqual(leanColourOf(themeOf('#d0d4dc', '#202020')), '#d0d4dc');
+  assert.strictEqual(leanColourOf(null), null, 'no theme: no colour (the CSS fallback paints)');
+  assert.strictEqual(leanColourOf({ chrome: { bg: 'red' } }), null);
+});
+
+test('V5 guard: text that would not read on the app colour gets Plain colour\'s own (the terminal\'s, kept readable) instead', () => {
+  const { leanColourOf } = require('../app/bg-media-display');
+  const theme = { chrome: { bg: '#444444' }, terminal: { background: '#000000', foreground: '#555555' } };
+  assert.strictEqual(leanColourOf(theme), '#000000');
+  assert.strictEqual(leanColourOf({ chrome: { bg: '#444444' }, terminal: { background: '#000000', foreground: '#ffffff' } }), '#444444', 'it reads: the app colour');
 });
 
 test('V5 pin (Dexter 2): a light look #ffffff with #767676 text keeps 4.5:1 and is never darker than its app colour', () => {
   const { leanColourOf } = require('../app/bg-media-display');
-  const c = leanColourOf(themeOf('#ffffff', '#767676'), true);
+  const c = leanColourOf(themeOf('#ffffff', '#767676'));
   assert.ok(ratio('#767676', c) >= 4.5, `${c}: ${ratio('#767676', c).toFixed(2)}:1`);
   assert.ok(lum(c) >= lum('#ffffff'));
 });
 
-test('V5 PROPERTY: a light lean colour is never darker than the terminal colour, and text that read on it still reads', () => {
+test('V5 PROPERTY: the lean colour is the app colour (never darker), and text that read on it still reads', () => {
   const { leanColourOf } = require('../app/bg-media-display');
   const hex = fc.integer({ min: 0, max: 0xffffff }).map((n) => '#' + n.toString(16).padStart(6, '0'));
   fc.assert(fc.property(hex, hex, fc.boolean(), (bg, fg, light) => {
     const c = leanColourOf(themeOf(bg, fg), light);
     assert.match(c, /^#[0-9a-f]{6}$/);
-    if (light) assert.ok(lum(c) >= lum(bg) - 1e-9, `${bg} -> ${c}`);
+    assert.strictEqual(c, bg, 'A: the flat app colour');
     if (ratio(fg, bg) >= 4.5) assert.ok(ratio(fg, c) >= 4.5, `${fg} on ${bg} -> ${c}: ${ratio(fg, c).toFixed(2)}`);
   }), { numRuns: 500 });
 });

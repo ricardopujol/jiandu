@@ -193,29 +193,22 @@ const rgbOf = (hex) => { const n = parseInt(hex.slice(1), 16); return [n >> 16, 
 const channel = (c) => { const v = c / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
 const luminance = (hex) => { const [r, g, b] = rgbOf(hex); return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b); };
 const contrast = (a, b) => { const x = luminance(a); const y = luminance(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
-const mixHex = (a, b, share) => '#' + rgbOf(a).map((c, i) => Math.round(c * share + rgbOf(b)[i] * (1 - share)))
-  .map((c) => c.toString(16).padStart(2, '0')).join('');
-
-const LEAN_SHARE = 0.32;           // Ricardo's option B (#226 L1): 32% of the project's colour
-const LEAN_DARK = '#07080b';
-const LEAN_LIGHT = '#f4f4f6';
 const READABLE = 4.5;
 
 /**
- * The lean colour (#226 L1, V5): Plain colour's colour (plainColourOf: the terminal's, kept readable against the CLI's text) mixed 32%
- * into near-black, or near-white for a light look. Then the same guard Plain colour has (Dexter 2, Miguel G3): a light look's lean colour
- * is never darker than that colour, and text that read on that colour is never pushed below 4.5:1 by the mix; either way the colour
- * itself is used. Null with no colour to start from (the CSS fallback paints).
+ * The lean colour (#226 L1, Ricardo's pick "A", 2026-12-23): the FLAT app colour, not darkened. Through the same guard Plain colour
+ * has (V5: Dexter 2, Miguel G3): when the terminal's text would read below 4.5:1 on the app colour, Plain colour's own colour
+ * (plainColourOf: the terminal's background, which host/look.js keeps readable against that text) is used instead. A light look is
+ * never darker than its app colour. Null with no colour to start from (the CSS fallback paints the app colour).
  */
-function leanColourOf(theme, light) {
-  const base = plainColourOf(theme);
-  if (!base) return null;
-  let c = mixHex(base, light === true ? LEAN_LIGHT : LEAN_DARK, LEAN_SHARE);
-  if (light === true && luminance(c) < luminance(base)) c = base;
+function leanColourOf(theme) {
   const t = theme && typeof theme === 'object' ? theme : {};
+  const app = hexOf(t.chrome && t.chrome.bg);
+  const plain = plainColourOf(theme);
+  if (!app) return plain;
   const text = hexOf(t.terminal && t.terminal.foreground);
-  if (text && contrast(text, c) < READABLE && contrast(text, base) > contrast(text, c)) c = base;
-  return c;
+  if (text && plain && contrast(text, app) < READABLE && contrast(text, plain) > contrast(text, app)) return plain;
+  return app;
 }
 
 const API = { plainColourOf, leanColourOf, shouldPlay, playbackAction, holdsImage, movesNow, imageMotionOf, applyPlayback, mediaFor, fileUrl, unplayableNote, pausedNote };
