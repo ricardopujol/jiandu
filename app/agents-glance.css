@@ -30,11 +30,6 @@ body.chat-on #agents-glance { display: none; }
 #agents-glance .face-placeholder { font-size: 9px; font-weight: 700; color: #0e1017; line-height: 24px; text-align: center; }
 #agents-glance .glance-more { margin-left: 5px; font-size: 10px; color: var(--dim, #8a8fa3); font-variant-numeric: tabular-nums; }
 
-/* G3 (BACKLOG #200, built as C): the file name under the state; the path is its hover. */
-.agent .agent-file {
-  font-size: 10px; color: var(--dim); font-family: var(--font-mono); margin-top: 1px;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
 
 /* G2 (BACKLOG #101): a card opened in place. A larger portrait and a full-width block under it; the other cards stay. */
 .agent[data-open="true"] {

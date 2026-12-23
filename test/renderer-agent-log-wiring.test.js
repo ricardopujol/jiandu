@@ -51,8 +51,10 @@ test('BACKLOG #101: Esc closes the open card through escCloses, never from the t
   assert.match(src, /const inTerminal = !!\(t && t\.closest && t\.closest\('#term'\)\);/);
 });
 
-test('BACKLOG #101 / #200: the live card draws its file line and, when open, the open block', () => {
-  assert.match(src, /window\.agentGlance\.cardFileHtml\(r\.file, escapeHtml\)/);
+test('BACKLOG #101 / #200 (G3 "B"): the live card has its file in its hover, no file line, and, when open, the open block', () => {
+  assert.match(src, /const cardTitle = window\.agentGlance\.cardTitle\(cause, r\.file\);/);
+  assert.match(src, /\(cardTitle \? ` title="\$\{escapeHtml\(cardTitle\)\}"` : ''\)/);
+  assert.ok(!src.includes('cardFileHtml'), 'no file line on the card');
   assert.match(src, /\(open \? window\.agentGlance\.openCardHtml\(r, \{ esc: escapeHtml \}\) : ''\)/);
   assert.match(src, /\(open \? ' data-open="true"' : ''\)/);
 });

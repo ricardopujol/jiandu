@@ -15,10 +15,10 @@
  *      second click or Esc closes; the other cards stay. One card is open at a time; a card that stops being drawn is closed.
  *        cardKey(agent, instance), clickedCard(target), clickAction(card, open), keepOpen(open, keys), escCloses(open, key),
  *        logClickAgent(target), openCardHtml(row, { esc })
- *   G3 (BACKLOG #200, pick pending, built as C) the card shows the file NAME; its path (repo-relative inside the repo, else full:
- *      host/agent-file.js) is the hover, on the card and on the face. A = the path on the card cut from the left, B = hover only:
- *      each is a change to cardFileHtml alone.
- *        fileLine(file) -> { name, path } | null,  cardFileHtml(file, esc)
+ *   G3 (BACKLOG #200, decided "B", Ricardo 2026-12-23) HOVER ONLY: no file line on the card. The file's path (repo-relative inside
+ *      the repo, else full: host/agent-file.js) is in the hover of the card and of the face; a stressed card's hover says its cause
+ *      first.
+ *        fileLine(file) -> { name, path } | null,  cardTitle(cause, file) -> string ('' for nothing)
  *
  * Absent is nothing: no "undefined", no "null", no guessed value on screen.
  *
@@ -41,11 +41,14 @@ function fileLine(file) {
   return name ? { name, path: p } : null;
 }
 
-// G3 C: the name on the card, the path as its hover. A: `${path}` cut from the left in CSS; B: '' here and the path in the card's title.
-function cardFileHtml(file, esc) {
+// G3 B: the card's hover. The cause (#162, only while stressed: the caller passes causeTitle's answer), then the file's path.
+function cardTitle(cause, file) {
+  const parts = [];
+  const c = text(cause);
+  if (c) parts.push(c);
   const f = fileLine(file);
-  if (!f) return '';
-  return `<div class="agent-file" title="${esc(f.path)}">${esc(f.name)}</div>`;
+  if (f) parts.push(f.path);
+  return parts.join(SEP);
 }
 
 function faceTitle(agent, words, file) {
@@ -173,7 +176,7 @@ function openCardHtml(row, { esc }) {
     '</div>';
 }
 
-const API = { fileLine, cardFileHtml, faceTitle, glanceFaces, paintGlance, cardKey, clickedCard, clickAction, keepOpen, escCloses,
+const API = { fileLine, cardTitle, faceTitle, glanceFaces, paintGlance, cardKey, clickedCard, clickAction, keepOpen, escCloses,
   logClickAgent, openCardHtml, GLANCE_LIMIT, TASK_MAX };
 
 if (typeof module !== 'undefined' && module.exports) module.exports = API;

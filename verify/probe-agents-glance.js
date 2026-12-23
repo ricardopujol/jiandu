@@ -6,7 +6,7 @@
  * the real renderer:
  *   G1 (#104) the working agents' faces over the terminal in normal mode: one per WORKING agent (a stressed one is not), each with its
  *      hover "name · state · file"; gone when nobody works.
- *   G3 (#200, built as C) the card shows the file NAME, the hover its path: repo-relative inside the tab's folder, else the full path;
+ *   G3 (#200, decided "B") the file is in the card's HOVER only (no line on the card): repo-relative inside the tab's folder, else the full path;
  *      an agent that only ran Bash has no file line at all.
  *   G2 (#101) a real click (sendInputEvent) on a card opens it in place (larger portrait, state, cause when stressed, "Now:", Open
  *      log); a click on another card moves it; Esc closes; a second click closes; Open log opens the log.
@@ -128,11 +128,12 @@ app.whenReady().then(async () => {
     const pe = JSON.parse(await js('JSON.stringify({ box: getComputedStyle(document.getElementById("agents-glance")).pointerEvents, face: getComputedStyle(document.querySelector("#agents-glance .glance-face")).pointerEvents })'));
     check('Miguel 9: the faces box lets clicks through, a face does not', pe.box === 'none' && pe.face === 'auto', pe);
 
-    // G3: the file line.
-    const files = JSON.parse(await js('JSON.stringify(["probe-dexter", "probe-miguel", "probe-builder"].map((a) => { const f = document.querySelector(\\'#agents .agent[data-agent="\\' + a + \\'"] .agent-file\\'); return f ? [f.textContent, f.title] : null; }))'));
-    check('G3: dexter shows the last EDIT (a later Read and a Bash keep it), repo-relative on hover', JSON.stringify(files[0]) === JSON.stringify(['model-catalog.js', 'app/model-catalog.js']), files[0]);
-    check('G3: miguel shows a Read outside the repo, the full path on hover', JSON.stringify(files[1]) === JSON.stringify(['notes.md', outside]), files[1]);
-    check('G3: an agent that only ran Bash has no file line', files[2] === null, files[2]);
+    // G3 "B": the file is in the card's hover; no file line on any card.
+    const files = JSON.parse(await js('JSON.stringify(["probe-dexter", "probe-miguel", "probe-builder"].map((a) => { const c = document.querySelector(\\'#agents .agent[data-agent="\\' + a + \\'"]\\'); return c ? c.getAttribute("title") : "no card"; }))'));
+    check('G3 B: no file line on any card', await js('!document.querySelector("#agents .agent-file")'));
+    check('G3 B: dexter\\'s hover is the last EDIT (a later Read and a Bash keep it), repo-relative', files[0] === 'app/model-catalog.js', files[0]);
+    check('G3 B: miguel\\'s hover is a Read outside the repo, the full path', files[1] === outside, files[1]);
+    check('G3 B: an agent that only ran Bash has no hover', files[2] === null, files[2]);
 
     // The roster on screen (a fresh profile keeps it in the panel store).
     await js('(() => { try { commitPlacement(DTm.show(settledLayout(), "agents"), { justThisTab: true, select: "agents" }); selectModule("agents"); } catch (e) {} return true; })()');
@@ -186,11 +187,11 @@ app.whenReady().then(async () => {
     send('PostToolUse', { tool_name: 'Agent', tool_use_id: spawnKey['probe-dexter'], tool_input: { subagent_type: 'probe-dexter' },
       tool_response: { status: 'completed', agentId: by('probe-dexter').agent_id } });
     check('Dexter 1: a run ended by its completed result (no SubagentStop) shows no file',
-      !!await until('!document.querySelector(' + JSON.stringify(card('probe-dexter') + ' .agent-file') + ')', 5000));
+      !!await until('!/model-catalog/.test(document.querySelector(' + JSON.stringify(card('probe-dexter')) + ').getAttribute("title") || "")', 5000));
     // G1: nobody working -> gone. Each other run stops; its flash and sleep follow; the stop also takes its file.
     for (const name of ['probe-miguel', 'probe-builder']) send('SubagentStop', by(name));
     check('G1: the faces box hides when nobody works', !!await until('document.getElementById("agents-glance").hidden', 10000));
-    check('G3: a stopped run\\'s card shows no stale file', await js('!document.querySelector(' + JSON.stringify(card('probe-miguel') + ' .agent-file') + ')'));
+    check('G3: a stopped run\\'s card shows no stale file', await js('!/notes\\\\.md/.test(document.querySelector(' + JSON.stringify(card('probe-miguel')) + ').getAttribute("title") || "")'));
   } catch (err) {
     check('probe ran to completion', false, String(err && err.stack || err));
   }

@@ -4809,11 +4809,12 @@ function activeCardHtml(r, counts) {
   const look = window.agentStateDisplay.describeState(r.state, r.detail);
   // BACKLOG #162: a stressed card says why on hover, the card itself and the words under the name (their own titles win elsewhere).
   const cause = window.agentStateDisplay.causeTitle(r.state, r.cause);
-  // BACKLOG #101: the card a click opened, in place (app/agent-glance-display.js); #200: the file it works on, under its state.
+  // BACKLOG #101: the card a click opened, in place (app/agent-glance-display.js); #200 (G3 "B"): the file it works on, in its hover.
   const open = openCardKey !== null && openCardKey === window.agentGlance.cardKey(r.agent, r.instance);
+  const cardTitle = window.agentGlance.cardTitle(cause, r.file);
   return `<div class="agent" data-state="${escapeHtml(r.state)}" data-detail="${escapeHtml(look.detail)}" data-agent="${escapeHtml(r.agent)}"` +
     (r.instance ? ` data-instance="${escapeHtml(r.instance)}"` : '') +
-    (cause ? ` title="${escapeHtml(cause)}"` : '') +
+    (cardTitle ? ` title="${escapeHtml(cardTitle)}"` : '') +
     (open ? ' data-open="true"' : '') +
     (hiddenAgentNames.includes(r.agent) ? ' data-hidden="true"' : '') + `>` +
     hideButtonHtml(r) +
@@ -4824,7 +4825,6 @@ function activeCardHtml(r, counts) {
     agentFnHtml(entry) +
     `<div class="state"${cause ? ` title="${escapeHtml(cause)}"` : ''}>${escapeHtml(look.words)}${window.medalsDisplay.chipHtml(window.medalsDisplay.countOf(medalList, r.agent))}</div>` +
     window.agentStateDisplay.waitNoteHtml(r.detail, r.wait, Date.now()) +
-    window.agentGlance.cardFileHtml(r.file, escapeHtml) +
     agentPauseHtml(r, counts) +
     agentModelHtml(r.agent) +
     occupancyWhereHtml(r.agent) +

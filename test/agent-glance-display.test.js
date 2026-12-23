@@ -24,15 +24,14 @@ test('fileLine: the name is the last part of the path, the path stays whole; not
   for (const bad of [undefined, null, '', '   ', 0, {}, [], 'app/', 'C:\\x\\']) assert.strictEqual(G.fileLine(bad), null, JSON.stringify(bad));
 });
 
-test('cardFileHtml (G3 C): the card shows the file name, the path is its hover; no file, no line', () => {
-  const html = G.cardFileHtml('app/model-catalog.js', esc);
-  assert.match(html, /class="agent-file"/);
-  assert.match(html, /title="app\/model-catalog\.js"/);
-  assert.match(html, />model-catalog\.js</);
-  assert.strictEqual(G.cardFileHtml(undefined, esc), '');
-  assert.strictEqual(G.cardFileHtml('', esc), '');
-  const evil = G.cardFileHtml('app/<img src=x onerror=alert(1)>.js', esc);
-  assert.ok(!evil.includes('<img'), evil);
+test('cardTitle (G3 "B", Ricardo 2026-12-23): the file is in the card\'s hover only, after the cause; nothing for nothing', () => {
+  assert.strictEqual(G.cardTitle('', 'app/model-catalog.js'), 'app/model-catalog.js');
+  assert.strictEqual(G.cardTitle('A Bash call failed', 'app/a.js'), 'A Bash call failed · app/a.js');
+  assert.strictEqual(G.cardTitle('A Bash call failed', undefined), 'A Bash call failed');
+  for (const [c, f] of [['', undefined], [undefined, ''], [null, null], ['  ', '   '], ['', 'app/']]) {
+    assert.strictEqual(G.cardTitle(c, f), '', JSON.stringify([c, f]));
+  }
+  assert.strictEqual(G.cardFileHtml, undefined, 'no file line on the card');
 });
 
 test('faceTitle: name · state · file, the file only when there is one', () => {
@@ -172,10 +171,10 @@ test('openCardHtml (PR #294 Miguel 10): a long task line is cut on a code point,
   }
 });
 
-test('cardFileHtml (PR #294 Miguel 10): a quote in the path cannot leave the title attribute', () => {
-  const html = G.cardFileHtml('app/a" onmouseover="alert(1).js', esc);
-  const doc = new JSDOM(html).window.document;
-  const el = doc.querySelector('.agent-file');
+test('cardTitle (PR #294 Miguel 10): a quote in the path, escaped as the card escapes it, cannot leave the title attribute', () => {
+  const t = G.cardTitle('', 'app/a" onmouseover="alert(1).js');
+  const doc = new JSDOM(`<div class="agent" title="${esc(t)}"></div>`).window.document;
+  const el = doc.querySelector('.agent');
   assert.deepStrictEqual(el.getAttributeNames().sort(), ['class', 'title']);
   assert.strictEqual(el.title, 'app/a" onmouseover="alert(1).js');
 });
