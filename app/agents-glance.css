@@ -1,0 +1,46 @@
+/* Agents at a glance (design round 2026-12-22, Lane 2; app/agent-glance-display.js holds the decisions).
+
+   G1 (BACKLOG #104): the working agents' faces over the terminal, top right. Packed and overlapping, no words, only as wide as
+   its faces, gone when nobody works (the box is [hidden]). Lean mode has its own strip in the tab strip, so this one hides there,
+   and in focus mode, which is the terminal alone. When the terminal bar is up its chips own the top right: the faces sit under it. */
+#agents-glance {
+  position: absolute; top: 10px; right: 16px; z-index: 14;
+  display: flex; align-items: center;
+  padding: 2px 4px 2px 8px; border-radius: 16px;
+  /* the box's own padding never takes a click meant for the terminal or a control under it; only a face does (Miguel 9) */
+  pointer-events: none;
+  background: color-mix(in srgb, var(--chrome, #1b1d26) 70%, transparent);
+}
+#agents-glance[hidden], body.lean #agents-glance, body.focus-mode #agents-glance { display: none; }
+/* The chat view covers the terminal and owns its top right (its "Show tool lines" switch): no faces over it (PR #294 Miguel 5,
+   lead default, pending Ricardo's live look). */
+body.chat-on #agents-glance { display: none; }
+#termwrap:has(#terminal-bar:not([hidden])) #agents-glance,
+#termwrap:has(#terminal-banner:not([hidden])) #agents-glance { top: 44px; }
+/* Anchored at the right, the box is only as wide as its content and grows leftward; each face after the first overlaps the one
+   before it by 6 px, ringed in the terminal's colour so the edge reads. */
+#agents-glance .glance-face {
+  width: 24px; height: 24px; flex: 0 0 24px; border-radius: 50%; overflow: hidden;
+  margin-left: -6px; box-shadow: 0 0 0 2px var(--bg, #0e1017);
+  display: flex; align-items: center; justify-content: center; cursor: default; pointer-events: auto;
+}
+#agents-glance .glance-face:first-child { margin-left: 0; }
+#agents-glance .glance-face:hover { position: relative; z-index: 1; }
+#agents-glance .glance-face .face-media { width: 100%; height: 100%; object-fit: cover; display: block; border-radius: 50%; }
+#agents-glance .face-placeholder { font-size: 9px; font-weight: 700; color: #0e1017; line-height: 24px; text-align: center; }
+#agents-glance .glance-more { margin-left: 5px; font-size: 10px; color: var(--dim, #8a8fa3); font-variant-numeric: tabular-nums; }
+
+
+/* G2 (BACKLOG #101): a card opened in place. A larger portrait and a full-width block under it; the other cards stay. */
+.agent[data-open="true"] {
+  --face: 72px; flex-wrap: wrap; align-items: flex-start;
+  background: rgba(255,255,255,.04); outline: 1px solid var(--border); outline-offset: -1px;
+}
+.agent .agent-open { flex: 1 0 100%; display: flex; flex-direction: column; gap: 3px; padding: 4px 2px 2px; font-size: 11px; line-height: 1.4; }
+/* the stressed state word's own colour, which every look sets readable on its own background (PR #294 Miguel 6) */
+.agent .agent-open-cause { color: var(--bad); }
+.agent .agent-open-now { color: var(--dim); overflow-wrap: anywhere; }
+.agent .agent-open-log {
+  align-self: flex-start; margin-top: 2px; font-size: 10px; padding: 1px 8px; cursor: pointer;
+  color: var(--accent); background: transparent; border: 1px solid var(--accent); border-radius: 4px;
+}

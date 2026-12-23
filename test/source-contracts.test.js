@@ -878,3 +878,23 @@ test('loaded as plain scripts in one scope, setting-reader.js and dock-probe.js 
   assert.strictEqual(typeof ctx.dockProbe.install, 'function');
   assert.strictEqual(ctx.__dockProbe, undefined, 'loading the driver installs nothing: renderer.js calls install() on a ?probe=1 page');
 });
+
+test('PR #294: host.js feeds the file tracker AFTER the mood machine, with the machine\'s runs, and sends one frame per agent per tick', () => {
+  const host = read('host/host.js');
+  // Dexter 1/3: read after the machine. The handler is synchronous; the tracker runs in a microtask once it returned.
+  assert.match(host, /changesNotifier\.handle\(ev\);\s*noteAgentFile\(ev\);/, 'every event, before any early return');
+  assert.match(host, /function noteAgentFile\(ev\) \{\s*queueMicrotask\(\(\) => noteAgentFileNow\(ev\)\);\s*\}/);
+  assert.ok(host.includes("hookBridge.on('event', (ev) => {"), 'the hook handler is not async, so the microtask runs after its mood.handle');
+  assert.match(host, /const runOfAgent = \(agentId\) => \{ const i = mood\.runs\(\)\.find\(x => x\.agentId === agentId\); return i \? \{ id: i\.run, name: i\.name \} : null; \};/);
+  assert.match(host, /const live = mood\.runs\(\);/, 'Dexter r2 #1: read by the run token, which follows adopt()');
+  assert.match(host, /fileRedraw\.add\(agent\);\s*if \(fileFlush\) return;\s*fileFlush = setImmediate\(/, 'Miguel 3: coalesced');
+  assert.match(host, /const FILE_ROOTS = \[CWD, realPathLoose\(path\.resolve\(CWD\)\)\];/, 'Miguel 4: both spellings of the folder');
+  assert.match(host, /agentFiles\.fileOf\(agent, live\)/);
+  assert.match(host, /agentFiles\.fileFor\(i\.agentId, live\)/);
+});
+
+test('app/agent-glance-display.js (#104, #101, #200) is an IIFE that publishes one global', () => {
+  const src = read('app/agent-glance-display.js');
+  assert.match(src, /^\(function \(root\) \{$/m);
+  assert.match(src, /root\.agentGlance = API;/);
+});
