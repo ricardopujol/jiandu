@@ -32,6 +32,7 @@ const ROWS = [
   main('Panels', 'Developer tools', ['F12'], 'devtools', { key: 'F12' }),
   main('Panels', 'Developer tools', ['Ctrl', 'Shift', 'I'], 'devtools', { key: 'I', control: true, shift: true }),
 
+  main('Claude Code', 'Model menu: switch the model in this tab', ['Ctrl', 'Shift', 'M'], 'model-menu', { key: 'M', control: true, shift: true }),
   own('Claude Code', 'Paste', ['Ctrl', 'V'], 'isPasteKey(e)'),
   own('Claude Code', 'Copy the selected text', ['Ctrl', 'C'], 'copyKeyAction('),
   own('Claude Code', 'New line without sending', ['Shift', 'Enter'], "e.key === 'Enter' && e.shiftKey"),

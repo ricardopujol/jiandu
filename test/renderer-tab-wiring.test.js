@@ -219,7 +219,10 @@ test('the Type /merged path in the page types and reads back, and contains no En
 
 test("only the top bar's own switch presses Enter, after typeAndCheck's read-back", () => {
   const enter = fnBody('typePlanned');
-  assert.match(enter, /typeAndCheck\(enterInsert, command, \(r\) => \{\s*if \(r\.ok\) input\('\\r'\);/);
+  // Inside typeAndCheck's callback, and only there. PR #291 Dexter 4: the banner's `idleOnly` look at the turn may come
+  // first (it clears and refuses instead); the Enter itself stays the one `if (r.ok) input('\r')`.
+  assert.match(enter, /typeAndCheck\(enterInsert, command, \(r\) => \{\s*(if \(r\.ok && idleOnly && sessionTurn !== 'idle'\) \{[^\\]*?(\\[^r][^\\]*?)*return;\s*\}\s*)?if \(r\.ok\) input\('\\r'\);/);
+  assert.strictEqual(enter.split("input('\\r')").length, 2, 'one Enter in typePlanned');
   assert.match(fnBody('requestSwitch'), /typePlanned\(/);
 });
 

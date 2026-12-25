@@ -865,6 +865,17 @@ function createProjectWindow({ launchCwd, electron, config, services }) {
       else if (action === 'new-branch') openBranchForm();
       else if (action === 'focus-mode') setFocusMode(!focusMode);
       else if (action === 'index-note') { if (indexing) indexing.focusField(); }
+      else if (action === 'model-menu') {
+        // DESIGN_MODEL_OFFER.md K8: the selected tab's model menu (at its chip, or the terminal's corner in focus mode).
+        // A shell tab has no model (PR #291 Miguel S7); the view takes the focus first, so the opened menu's keys and its
+        // Esc land in it even when the key came from the strip.
+        const sel = tabShell.snapshot().selectedKey;
+        const v = isShellKey(sel) ? null : selectedView();
+        if (v && !v.webContents.isDestroyed()) {
+          v.webContents.focus();
+          v.webContents.executeJavaScript('window.openModelMenu && window.openModelMenu()').catch(() => {});
+        }
+      }
       else if (action === 'shortcuts') {
         // The page lives in the tab view (it opens over that window); with none selected the key's own contents take it.
         const v = selectedView();

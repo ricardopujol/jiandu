@@ -208,6 +208,8 @@ const ALLOWED_GLOBALS = new Set([
   'refreshButtonState',
   // app/models-catalogue.js (BACKLOG E #5, PR #60 review: Dexter F1/F4)
   'mergeCatalogueReply', 'shouldClearPending',
+  // app/claude-model-catalog.js (DESIGN_MODEL_OFFER.md): the CLI's model catalogue as menu rows and the offer. ONE name leaves its IIFE.
+  'claudeModelCatalog',
   // app/dock-probe.js: the ?probe=1 dock driver, installed by renderer.js. ONE name leaves its IIFE.
   'dockProbe',
   // app/setting-reader.js: "ask main until it answers" for the Style tab's install-wide settings. ONE name leaves its IIFE.

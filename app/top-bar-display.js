@@ -249,12 +249,26 @@ function mainModelOf(payload) {
 // 200k sonnet, and plain `opus` is not "already running" on opus[1m].
 const CONTEXT_1M = '[1m]';
 
-function modelMatches(truth, requested) {
+// `aliasTargets` (DESIGN_MODEL_OFFER.md): the CLI catalogue's `{ alias: target id }`, app/claude-model-catalog.js. With it,
+// a tier alias means its target and is confirmed by that id alone: "opus" asked on Opus 5.5 waits for Opus 5.6, and a
+// tier the four aliases don't name can be confirmed at all. Without it (no catalogue), the family test above.
+function aliasTarget(aliasTargets, alias) {
+  if (!aliasTargets || typeof aliasTargets !== 'object' || !Object.prototype.hasOwnProperty.call(aliasTargets, alias)) return null;
+  const t = aliasTargets[alias];
+  return typeof t === 'string' && t ? t.trim().toLowerCase() : null;
+}
+
+function modelMatches(truth, requested, aliasTargets) {
   if (typeof truth !== 'string' || !truth || typeof requested !== 'string' || !requested) return false;
   const req = requested.trim().toLowerCase();
   const running = truth.trim().toLowerCase();
   const wants1m = req.endsWith(CONTEXT_1M);
   const alias = wants1m ? req.slice(0, -CONTEXT_1M.length) : req;
+  const target = aliasTarget(aliasTargets, alias);
+  if (target) {
+    const runs1m = running.endsWith(CONTEXT_1M);
+    return runs1m === wants1m && (runs1m ? running.slice(0, -CONTEXT_1M.length) : running) === target;
+  }
   if (MODEL_CHOICES.indexOf(alias) !== -1) {
     return modelFamily(running) === alias && running.endsWith(CONTEXT_1M) === wants1m;
   }
@@ -444,7 +458,7 @@ const SCREEN_REFUSALS = {
  * on a change, so a pending switch would always time out (Dexter #6); the
  * caller resolves it at once instead.
  */
-function planSwitch({ kind, raw, current, screen, connected, hostKind } = {}) {
+function planSwitch({ kind, raw, current, screen, connected, hostKind, aliasTargets } = {}) {
   let value;
   if (kind === 'model') {
     const v = validModelInput(raw);
@@ -460,7 +474,7 @@ function planSwitch({ kind, raw, current, screen, connected, hostKind } = {}) {
   const command = `/${kind} ${value}`;
   const typing = planTyping({ command, screen, connected, hostKind });
   if (!typing.ok) return { ok: false, notice: `didn't send ${command}: ${typing.reason}` };
-  const alreadyRunning = kind === 'model' ? modelMatches(current, value) : effortMatches(current, value);
+  const alreadyRunning = kind === 'model' ? modelMatches(current, value, aliasTargets) : effortMatches(current, value);
   return { ok: true, value, command, alreadyRunning, enterInsert: typing.enterInsert };
 }
 
