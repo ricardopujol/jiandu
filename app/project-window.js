@@ -438,6 +438,8 @@ function createProjectWindow({ launchCwd, electron, config, services }) {
     forEachView(layoutView);
     if (indexing) indexing.relayout();
     forEachView((v) => v.webContents.send('focus-mode', focusMode));
+    // DESIGN_FOCUS_COLOUR_FRAME C2: the strip page draws focus mode's tab row itself (a reload replays it, did-finish-load).
+    if (win && !win.isDestroyed()) win.webContents.send('focus-mode', focusMode);
   }
 
   // The window's state that every tab view shows: focus (dim) and the
@@ -535,6 +537,8 @@ function createProjectWindow({ launchCwd, electron, config, services }) {
     win.webContents.on('did-finish-load', () => {
       if (lastStripPayload) win.webContents.send('strip-model', lastStripPayload);
       win.webContents.send('strip-accent', lastStripAccent);
+      win.webContents.send('strip-frame', lastStripFrame);
+      if (focusMode) win.webContents.send('focus-mode', true);
       if (indexing) indexing.push(true);
       if (leanBridge && leanBridge.view().on) win.webContents.send(LEAN_PUSH, leanBridge.view());
       if (leanBridge && leanBridge.faces().length) win.webContents.send(LEAN_FACES_PUSH, leanBridge.faces());
@@ -787,11 +791,23 @@ function createProjectWindow({ launchCwd, electron, config, services }) {
   // tab's colour (app/strip-accent.js). lastStripAccent is only what a reloaded strip page is told.
   const stripAccent = createStripAccent();
   let lastStripAccent = null;
+  // DESIGN_FOCUS_COLOUR_FRAME C3/C12: focus mode's row wears the selected tab's app colour and text colour, kept
+  // apart per tab the same way (app/strip-accent.js). `{ bg, text }`, each a #rrggbb or null (the strip's own).
+  const stripFrameBg = createStripAccent();
+  const stripFrameText = createStripAccent();
+  let lastStripFrame = { bg: null, text: null };
   function pushStripAccent() {
     if (!win || win.isDestroyed()) return;
     const sel = selectedView();
-    lastStripAccent = sel && !sel.webContents.isDestroyed() ? stripAccent.show(sel.webContents) : null;
+    const live = !!sel && !sel.webContents.isDestroyed();
+    lastStripAccent = live ? stripAccent.show(sel.webContents) : null;
+    const frame = { bg: live ? stripFrameBg.show(sel.webContents) : null, text: live ? stripFrameText.show(sel.webContents) : null };
     win.webContents.send('strip-accent', lastStripAccent);
+    // Only when it changed (Miguel G3): this runs on every model push. A reloaded strip page is told by did-finish-load.
+    if (frame.bg !== lastStripFrame.bg || frame.text !== lastStripFrame.text) {
+      lastStripFrame = frame;
+      win.webContents.send('strip-frame', lastStripFrame);
+    }
     if (indexing) indexing.setAccent(lastStripAccent);
   }
 
@@ -1299,6 +1315,8 @@ function createProjectWindow({ launchCwd, electron, config, services }) {
     previewViews,
     readerUnsaved,
     stripAccent,
+    stripFrameBg,
+    stripFrameText,
     backgroundActions,
     claim: windowClaim,
     // gates and effects the handlers in main.js reach this window's state through

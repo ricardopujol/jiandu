@@ -4092,6 +4092,7 @@ function applyTheme(theme) {
   // default (the theme's dark label) must come back, not a stale override.
   if (c.onAccent) root.setProperty('--on-accent', c.onAccent);
   else root.removeProperty('--on-accent');
+  reportFrameToStrip(c);
   paintPlainColour(theme);
   // FF12 tints the cursor and --model-accent from the theme. The line above
   // term.options.theme = ... REPLACED the tinted cursor, and a look changed
@@ -6320,6 +6321,18 @@ function reportAccentToStrip(theme) {
   if (typeof hex !== 'string' || hex === lastReportedAccent) return;
   lastReportedAccent = hex;
   if (window.harness && window.harness.reportAccent) window.harness.reportAccent(hex);
+}
+
+// Focus mode's tab row (DESIGN_FOCUS_COLOUR_FRAME C3/C12) is drawn by the strip page in this look's app colour and text
+// colour, so the row and this page's frame read as one band. Sent only when either changed; main keeps only #rrggbb.
+let lastReportedFrame = '';
+function reportFrameToStrip(chrome) {
+  const bg = chrome && typeof chrome.bg === 'string' ? chrome.bg : null;
+  const text = chrome && typeof chrome.text === 'string' ? chrome.text : null;
+  const key = `${bg}|${text}`;
+  if (key === lastReportedFrame) return;
+  lastReportedFrame = key;
+  if (window.harness && window.harness.reportFrame) window.harness.reportFrame(bg, text);
 }
 
 function setTopBarNotice(kind, text, isTimeout) {

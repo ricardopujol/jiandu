@@ -2267,8 +2267,16 @@
        visible on hover; it covers only that corner, not the terminal's top row. */
     body.focus-mode header, body.focus-mode .zone, body.focus-mode #diag,
     body.focus-mode .dgutter, body.focus-mode .drail, body.focus-mode #dock-overlay { display: none; }
-    /* ...and the terminal takes the whole area, wherever the layout last put it (inline rect). */
-    body.focus-mode #termwrap { left: 0 !important; top: 0 !important; width: 100% !important; height: 100% !important; }
+    /* ...and the terminal takes the whole area, wherever the layout last put it (inline rect), inside the project's colour
+       frame (documentation/DESIGN_FOCUS_COLOUR_FRAME.md, pick F1 B): 7 px of solid app colour on the left, right and bottom
+       (C1; the top edge is the strip's 28 px tab row, above this view), the picture and its veil inset to match and otherwise
+       unchanged, and a 1 px line of the accent at 70% on the frame's inside edge (C5). The line is the terminal box's, so it
+       shows over an opaque terminal background too (no picture, C11). */
+    body.focus-mode { --focus-frame: 7px; background: var(--bg); }
+    body.focus-mode #bg { inset: 0 var(--focus-frame) var(--focus-frame) var(--focus-frame); }
+    body.focus-mode #termwrap { left: var(--focus-frame) !important; top: 0 !important;
+      width: calc(100% - 2 * var(--focus-frame)) !important; height: calc(100% - var(--focus-frame)) !important;
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 70%, transparent); }
     /* Lean mode (#62): only the terminal, like focus mode but with the strip kept (it carries the tab marks and the
        way back). Nothing else changes: the colours, the terminal theme and the background are the project's own. */
     body.lean header, body.lean .zone:not([data-lean-keep]), body.lean #diag,

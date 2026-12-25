@@ -841,6 +841,17 @@ function registerIpc() {
     if (!isTabView(e.sender) || !viewOwner(e.sender).stripAccent.report(e.sender, hex)) return;   // only a #rrggbb is kept
     viewOwner(e.sender).pushStripAccent();
   });
+  // The look's app and text colours, for focus mode's tab row (DESIGN_FOCUS_COLOUR_FRAME C3/C12): each a #rrggbb, kept
+  // per tab page like the accent; pushed when either one changed. A null (the look has no such colour) clears that tab's, so the
+  // row goes back to the strip's own colour, never a previous look's (Miguel G1). Anything else that is not a #rrggbb is ignored.
+  ipcMain.on('tab:frame', (e, bg, text) => {
+    if (!isTabView(e.sender)) return;
+    const owner = viewOwner(e.sender);
+    const take = (store, v) => (v === null ? store.forget(e.sender) : store.report(e.sender, v));
+    const keptBg = take(owner.stripFrameBg, bg);
+    const keptText = take(owner.stripFrameText, text);
+    if (keptBg || keptText) owner.pushStripAccent();
+  });
   ipcMain.on('tab:close', (e) => {
     const tab = tabOf(e.sender);
     if (!tab) return;
