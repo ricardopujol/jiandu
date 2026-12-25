@@ -2,15 +2,28 @@
 /**
  * The conversation the chat view shows (BACKLOG #157, documentation/DESIGN_CHAT_VIEW.md).
  *
- *   createChatFeed({ now }) -> { handle(event) -> changed, snapshot() -> { messages, working },
+ *   createChatFeed({ now }) -> { note(event) -> frame | null, handle(event) -> changed, doing() -> string | null,
+ *                                snapshot() -> { messages, working, doing },
  *                                pendingHistory() -> path | null, seedHistory(messages) -> changed }
+ *
+ *   note(event) is what the host calls: { type: 'chat', chat: snapshot() } when the conversation or `working` changed,
+ *   { type: 'chat-doing', doing } when only the task changed (a small frame: a tool call never re-sends the messages,
+ *   PR #295 Miguel I1), else null. handle(event) answers only whether the conversation or `working` changed.
  *
  * Built from the CLI's own hooks and from nothing else, the way host/prompt-keeper.js is:
  *   UserPromptSubmit.prompt         -> a "you" message
  *   Stop.last_assistant_message     -> a Claude message (the CLI's recommended source, over parsing the transcript)
- * A tool call, its result, a dialog and everything a subagent says never reach it: the chat is Ricardo <-> Claude.
+ * A tool call, its result, a dialog and everything a subagent says never become a message: the chat is Ricardo <-> Claude.
+ * The one thing a tool call gives is `doing` (#206, R5 of DESIGN_ROUND_2026-12-22): the tool the main session is running
+ * NOW, as a short form (toolShortForm), for the "Claude is working" line. Only a tool in SHOWN_TOOLS counts: one whose
+ * PreToolUse, PostToolUse AND PostToolUseFailure all reach the host (host/settings-writer.js; test/chat-working-line.test.js
+ * pins it), so its end is always heard. It is set at the PreToolUse and cleared at that call's Post / PostToolUseFailure, at
+ * a new prompt and at the turn's end. A tool the host never hears about can never be named as if it were running.
+ * A refused call (a deny rule, a blocking hook) gets no Post: a later main-session call of any tool ends it (R2-1, see the
+ * PreToolUse case for the parallel-subagent exception).
  * A prompt that is another session's message (`<cross-session-message ...>`) is a one-line note and its content is
- * dropped. `working` is true from a prompt until the turn's Stop (or StopFailure / SessionEnd).
+ * dropped. `working` is true from a prompt until the turn's Stop, StopFailure, SessionEnd or Notification idle_prompt
+ * (Esc fires no Stop); each of those clears `doing` too.
  *
  * Earlier messages come from the transcript, which is internal to the CLI and "can break on any release": a resume
  * asks for it ONCE (pendingHistory), host/chat-transcript.js parses it tolerantly, and seedHistory puts what it found
@@ -28,13 +41,39 @@ const NOTE_TEXT = 'A message from another session arrived';
 const CUT_EARLIER = '[Part of this turn\'s earlier text was cut here. The whole of it is in the terminal.]';
 const closingPart = (parts) => parts[parts.length - 1];
 
+const DOING_MAX = 120;
+
 const isMain = (p) => !(typeof p.agent_id === 'string' && p.agent_id !== '');
+
+// #206: one line, at most DOING_MAX code points; anything that is not a non-blank string is absent (null), never "undefined".
+const oneLine = (s) => (typeof s === 'string' ? s.replace(/\s+/g, ' ').trim() : '');
+// R5: the tools whose whole life the host hears (Pre, Post and PostToolUseFailure all hooked), and what each shows besides its name.
+// Only what the model wrote ABOUT the call is shown, never the call's own arguments (a command, a pattern, a path can hold a secret,
+// PR #295 Dexter 2): a shell call's description, an agent call's description or type. Read, Grep, Glob, Edit, Write and the rest are
+// not here: their PostToolUseFailure (and for Read / Grep / Glob their PostToolUse) is not hooked, so their end could go unheard.
+const SHOWN_TOOLS = new Map([
+  ['Bash', (i) => oneLine(i.description)],
+  ['Agent', (i) => oneLine(i.description) || oneLine(i.subagent_type)],
+  ['Task', (i) => oneLine(i.description) || oneLine(i.subagent_type)],
+]);
+// The shown calls that run side by side for minutes (parallel subagents), so a later call does not by itself end them (R2-1).
+const AGENT_KINDS = new Set(['Agent', 'Task']);
+
+/** A shown tool's call as "Tool: what it is for", or "Tool" with no description; null for a tool not in SHOWN_TOOLS. */
+function toolShortForm(name, input) {
+  const tool = oneLine(name);
+  if (!SHOWN_TOOLS.has(tool)) return null;
+  const target = SHOWN_TOOLS.get(tool)(input && typeof input === 'object' ? input : {});
+  const out = Array.from(target ? `${tool}: ${target}` : tool);          // code points: a cut never halves a character (Dexter 5)
+  return out.length <= DOING_MAX ? out.join('') : `${out.slice(0, DOING_MAX - 1).join('')}…`;
+}
 const cut = (text) => (text.length <= TEXT_MAX ? { text, truncated: false }
   : { text: text.slice(0, TEXT_MAX).replace(/[\uD800-\uDBFF]$/, ''), truncated: true });
 
 function createChatFeed({ now = Date.now } = {}) {
   let messages = [];
   let working = false;
+  let running = [];            // R5: the main session's shown tool calls now running, oldest first: { id (tool_use_id or null), tool, text }; only while `working`
   let seq = 0;
   let transcriptPath = null;
   let wantHistory = false;
@@ -53,6 +92,7 @@ function createChatFeed({ now = Date.now } = {}) {
     const changed = messages.length > 0 || working;
     messages = [];
     working = false;
+    running = [];
     stopReply = null;
     return changed;
   }
@@ -73,9 +113,37 @@ function createChatFeed({ now = Date.now } = {}) {
       return reset();
     }
     if (!isMain(p)) return false;
+    // A turn's end clears its running calls too (a denied or interrupted call fires no Post).
+    if (event === 'Stop' || event === 'StopFailure' || event === 'SessionEnd' || (event === 'Notification' && p.notification_type === 'idle_prompt')) running = [];
+    const useId = typeof p.tool_use_id === 'string' && p.tool_use_id !== '' ? p.tool_use_id : null;
     switch (event) {
+      case 'PreToolUse': {
+        const text = working ? toolShortForm(p.tool_name, p.tool_input) : null;
+        // the same call heard twice (two hook entries can match one tool) is one call: by its id, or with no id the same newest call
+        const seen = useId !== null ? running.some(r => r.id === useId) : running.length > 0 && running[running.length - 1].id === null && running[running.length - 1].text === text;
+        // PR #295 Dexter r2 R2-1: a call that a deny rule or a blocking hook refused gets NO Post (mood-machine.js noteTool says the
+        // same), so a later call of the main session, of ANY tool (Read and Grep are hooked for occupancy), ends the older ones -- the
+        // mood machine's own rule. One exception keeps parallel subagents named: an Agent/Task call stays while no call has ended
+        // since it began (they start together in one burst, and none ends before the burst is out); once a sibling has ended, the
+        // next call proves its group is over. Wrongly ending a read-only Bash that runs beside another call only under-reports:
+        // the plain line, never a stale name.
+        if (!seen) running = running.filter(r => AGENT_KINDS.has(r.tool) && !r.passed);
+        if (text !== null && !seen) running.push({ id: useId, tool: oneLine(p.tool_name), text, passed: false });
+        return false;        // the task is not the conversation: note() sends it in its own frame
+      }
+      case 'PostToolUse':
+      case 'PostToolUseFailure': {
+        // that call ended: by its id, else (no id) the newest running call of the same tool
+        const tool = oneLine(p.tool_name);
+        let at = useId !== null ? running.findIndex(r => r.id === useId) : -1;
+        if (at < 0 && useId === null) at = running.map(r => r.tool).lastIndexOf(tool);
+        if (at >= 0) running.splice(at, 1);
+        for (const r of running) r.passed = true;      // a call ended while these ran: the next call is a later group
+        return false;
+      }
       case 'UserPromptSubmit': {
         working = true;
+        running = [];
         if (typeof p.prompt !== 'string' || p.prompt.trim() === '') return true;
         if (CROSS_SESSION.test(p.prompt)) push('note', NOTE_TEXT);
         else if (HARNESS_PROMPT.test(p.prompt)) return true;     // a background task's or a teammate's notice starts a turn but isn't the person's words
@@ -120,6 +188,17 @@ function createChatFeed({ now = Date.now } = {}) {
     if (!ev || typeof ev !== 'object' || typeof ev.event !== 'string') return false;
     return apply(ev.event, ev.payload && typeof ev.payload === 'object' ? ev.payload : {});
   }
+
+  const doing = () => (running.length > 0 ? running[running.length - 1].text : null);
+
+  function note(ev) {
+    const was = doing();
+    if (handle(ev)) return { type: 'chat', chat: snapshot() };
+    const now = doing();
+    return now !== was ? { type: 'chat-doing', doing: now } : null;
+  }
+
+  const snapshot = () => ({ messages: messages.map(m => ({ ...m })), working, doing: doing() });
 
   const key = (m) => `${m.role}\u0000${m.text}`;
 
@@ -183,14 +262,16 @@ function createChatFeed({ now = Date.now } = {}) {
   }
 
   return {
+    note,
     handle,
+    doing,
     expandReply,
     lastReplyId: () => stopReply,
     transcriptPath: () => transcriptPath,
-    snapshot: () => ({ messages: messages.map(m => ({ ...m })), working }),
+    snapshot,
     pendingHistory: () => (wantHistory ? transcriptPath : null),
     seedHistory,
   };
 }
 
-module.exports = { createChatFeed, TEXT_MAX, MESSAGE_CAP };
+module.exports = { createChatFeed, toolShortForm, SHOWN_TOOLS: [...SHOWN_TOOLS.keys()], TEXT_MAX, MESSAGE_CAP, DOING_MAX };

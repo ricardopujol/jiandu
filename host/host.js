@@ -654,8 +654,10 @@ const promptKeeper = createPromptKeeper();
 // and on every change; the transcript is read once, for a resumed session's earlier messages, and only as a fallback (host/chat-transcript.js).
 const chatFeed = createChatFeed();
 function noteChat(ev) {
-  const changed = chatFeed.handle(ev);
-  if (changed) broadcastControl({ type: 'chat', chat: chatFeed.snapshot() });
+  // A tool call's task goes in its own small 'chat-doing' frame, never with the whole conversation (PR #295 Miguel I1).
+  const frame = chatFeed.note(ev);
+  if (frame) broadcastControl(frame);
+  const changed = !!frame && frame.type === 'chat';
   if (ev.event === 'Stop' && changed) {
     // Stop.last_assistant_message is only the turn's LAST text block: the rest of what Claude wrote this turn is in the transcript.
     const id = chatFeed.lastReplyId();

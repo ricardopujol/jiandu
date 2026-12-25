@@ -887,3 +887,10 @@ test('loaded as plain scripts in one scope, setting-reader.js and dock-probe.js 
   assert.strictEqual(typeof ctx.dockProbe.install, 'function');
   assert.strictEqual(ctx.__dockProbe, undefined, 'loading the driver installs nothing: renderer.js calls install() on a ?probe=1 page');
 });
+
+// Moved from test/chat-display.test.js when app/chat-display.js joined Stryker's mutate list (PR #295 Miguel L4).
+test('app/chat-display.js cannot parse HTML at all: no innerHTML, outerHTML, insertAdjacentHTML, document.write or DOMParser', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'app', 'chat-display.js'), 'utf8')
+    .split('\n').filter(l => !/^\s*(\/\/|\*|\/\*)/.test(l)).join('\n');
+  assert.doesNotMatch(src, /innerHTML|outerHTML|insertAdjacentHTML|document\.write|DOMParser|createContextualFragment|srcdoc/);
+});
