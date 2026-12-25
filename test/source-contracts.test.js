@@ -67,6 +67,13 @@ test('the strip page wires its accent: the bridge listens, the page paints (#64)
   assert.match(read('app/preload-strip.js'), /removeAllListeners\('strip-accent'\)/);
 });
 
+test('the strip page wires focus mode\'s pushes: the row\'s colours and focus mode on/off (DESIGN_FOCUS_COLOUR_FRAME C2/C3)', () => {
+  // Read as text here, not in tab-strip-focus.test.js: tab-strip.js is a mutated module.
+  const js = read('app/tab-strip.js');
+  assert.match(js, /root\.strip\.onFrame\(\(colours\) => paintFrame\(root\.document, colours\)\)/);
+  assert.match(js, /root\.strip\.onFocusMode\(\(on\) => setFocusMode\(root\.document, on, lastPayload, root\.strip\)\)/);
+});
+
 test('J1: a sweep failure cannot reach the ok flag that melt returns', () => {
   // Dexter, PR #42, J1, and a defect in my own H5 fix. `withFileLock` throws if it
   // cannot acquire, and that throw escaped `melt()` AFTER the vault was replaced
@@ -606,6 +613,8 @@ const CLAUDE_FOLDER_ALLOWED = [
   ['host/settings-writer.js', "path.join(cwd, '.claude', 'settings.local.json')", 'project-level'],
   ['host/settings-writer.js', "path.join(cwd, '.claude', 'settings.json')", 'project-level'],
   ['host/wand-skills.js', "path.join(projectDir, '.claude', 'skills')", 'project-level'],
+  ['host/model-guard.js', "path.join(cwd, '.claude', 'settings.json')", 'project-level (PR #291: the env block key names the CLI merges)'],
+  ['host/model-guard.js', "path.join(cwd, '.claude', 'settings.local.json')", 'project-level (PR #291)'],
   ['host/settings-writer.js', "path.join(configDir, '.claude.json')", 'a file inside the config dir, which is the CLI global config when it is relocated (findUserTheme)'],
   ['host/settings-writer.js', "path.basename(configDir) === '.claude'", 'the default config dir, whose global config .claude.json sits beside it (findUserTheme)'],
   ['host/probe-seams.js', 'not gh / ~/.claude', 'a log message, no path built'],
@@ -877,4 +886,11 @@ test('loaded as plain scripts in one scope, setting-reader.js and dock-probe.js 
   assert.strictEqual(typeof ctx.settingReader.create, 'function');
   assert.strictEqual(typeof ctx.dockProbe.install, 'function');
   assert.strictEqual(ctx.__dockProbe, undefined, 'loading the driver installs nothing: renderer.js calls install() on a ?probe=1 page');
+});
+
+// Moved from test/chat-display.test.js when app/chat-display.js joined Stryker's mutate list (PR #295 Miguel L4).
+test('app/chat-display.js cannot parse HTML at all: no innerHTML, outerHTML, insertAdjacentHTML, document.write or DOMParser', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'app', 'chat-display.js'), 'utf8')
+    .split('\n').filter(l => !/^\s*(\/\/|\*|\/\*)/.test(l)).join('\n');
+  assert.doesNotMatch(src, /innerHTML|outerHTML|insertAdjacentHTML|document\.write|DOMParser|createContextualFragment|srcdoc/);
 });

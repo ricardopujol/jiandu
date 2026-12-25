@@ -181,17 +181,20 @@ function watchChromeSettings({
   return () => { stopped = true; unwatchFile(file, listener); };
 }
 
+/** The strip's height in focus mode on a framed window: the worktree tab row (focus colour frame C1/C2). */
+const FOCUS_ROW_HEIGHT = 28;
+
 /**
- * Where a tab view starts. Focus mode lays the view over the strip -- but in a
- * frameless window the strip is the only title bar: covering it left nothing
- * to drag, minimise or close the window with, since focus mode also hides the
- * page's own header (Dexter L2 #3). So frameless keeps the strip.
+ * Where a tab view starts. In focus mode the strip page draws only the
+ * worktree tab row, so a framed window shrinks it to FOCUS_ROW_HEIGHT (C2).
+ * In a frameless window the strip is the only title bar (drag, minimise,
+ * close; Dexter L2 #3), so it keeps its full height there (C9).
  */
 function viewTop({ focusMode, frameless, stripHeight }) {
-  return focusMode === true && frameless !== true ? 0 : stripHeight;
+  return focusMode === true && frameless !== true ? FOCUS_ROW_HEIGHT : stripHeight;
 }
 
 module.exports = {
-  readChromeSettings, readChromeState, ensureStatusDefault, registerChromeHandlers, watchChromeSettings, viewTop,
+  readChromeSettings, readChromeState, ensureStatusDefault, registerChromeHandlers, watchChromeSettings, viewTop, FOCUS_ROW_HEIGHT,
   CHROME_KEY, GET_CHANNEL, SET_STATUS_CHANNEL, SET_FRAMELESS_CHANNEL, PUSH_CHANNEL,
 };

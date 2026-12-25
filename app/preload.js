@@ -36,6 +36,8 @@ contextBridge.exposeInMainWorld('harness', {
   raise: () => ipcRenderer.send('tab:raise'),
   //   reportAccent the look's accent (#rrggbb): main hands it to the strip page, which is its own document (#64)
   reportAccent: (hex) => ipcRenderer.send('tab:accent', hex),
+  //   reportFrame the look's app colour and text colour (#rrggbb each), for focus mode's tab row on the strip page
+  reportFrame: (bg, text) => ipcRenderer.send('tab:frame', bg, text),
   //   onTypeCommand main -> page { id, command, submit }: type it into THIS tab's box, the top bar's way (PR #93 F3);
   //                 with submit, press Enter too when the page's submit gate allows (BACKLOG #61)
   //   typed         page -> main { id, ok, reason?, box?, submitted?, flash? }: what came of it; main
@@ -192,6 +194,18 @@ contextBridge.exposeInMainWorld('harness', {
   favourites: {
     get: () => ipcRenderer.invoke('favourites:get'),
     set: (kind, id, on) => ipcRenderer.invoke('favourites:set', kind, id, on),
+  },
+
+  // The model menu's real names and the new-model offer (app/model-offer-bridge.js): `get` re-reads the CLI's catalogue,
+  // `dismiss` is Not now for one model id (every tab and window), `onUpdate` follows a catalogue change or another
+  // window's Not now (replace-don't-accumulate, like onImagesEnabled).
+  modelOffer: {
+    get: () => ipcRenderer.invoke('modelOffer:get'),
+    dismiss: (id) => ipcRenderer.invoke('modelOffer:dismiss', id),
+    onUpdate: (fn) => (ipcRenderer.removeAllListeners('model-offer'), ipcRenderer.on('model-offer',
+      (_e, snap) => {
+        try { fn(snap); } catch (err) { console.error('[preload] model-offer listener threw', err); }
+      }), () => ipcRenderer.removeAllListeners('model-offer')),
   },
 
   // Agent pictures (BACKLOG C #13, #18) -- see app/avatar-bridge.js. `pick`

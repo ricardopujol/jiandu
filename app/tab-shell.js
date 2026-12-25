@@ -2710,6 +2710,8 @@ function shortcutFor(input) {
   // Layout pass L1 (#1): only the terminal shows. Main's, so it works from any
   // tab view and the key never reaches the pty.
   if (key === 'f' && input.shift) return 'focus-mode';
+  // DESIGN_MODEL_OFFER.md K8: the model menu, the only way to it in focus mode. Ctrl+M alone is Enter to a terminal.
+  if (key === 'm' && input.shift) return 'model-menu';
   return null;
 }
 

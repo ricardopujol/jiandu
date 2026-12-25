@@ -2782,6 +2782,16 @@ test('shortcutFor: Ctrl+Shift+F (either case) is focus mode; plain Ctrl+F and Al
   assert.strictEqual(shortcutFor({ ...kd('f', { control: true, shift: true }), type: 'keyUp' }), null);
 });
 
+test('shortcutFor: Ctrl+Shift+M (either case) opens the model menu; plain Ctrl+M (Enter to a terminal) and Alt stay the terminal\'s', () => {
+  // DESIGN_MODEL_OFFER.md K8: main's, like Ctrl+Shift+F, so it never reaches the pty and works in focus mode.
+  assert.strictEqual(shortcutFor(kd('M', { control: true, shift: true })), 'model-menu');
+  assert.strictEqual(shortcutFor(kd('m', { control: true, shift: true })), 'model-menu');
+  assert.strictEqual(shortcutFor(kd('m', { control: true })), null);
+  assert.strictEqual(shortcutFor(kd('m', { shift: true })), null);
+  assert.strictEqual(shortcutFor(kd('m', { control: true, shift: true, alt: true })), null);
+  assert.strictEqual(shortcutFor({ ...kd('m', { control: true, shift: true }), type: 'keyUp' }), null);
+});
+
 // --- #40 tab marks ---------------------------------------------------------------
 
 test('each strip entry carries its branch\'s mark, null when it has none', async () => {
