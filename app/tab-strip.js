@@ -399,6 +399,8 @@ function stripRoom(doc) {
   for (const c of Array.from(bar.children || [])) {
     if (c === tabsEl || c.hidden === true || c.id === 'strip-alert') continue;
     const cs = style(c);
+    // Focus mode hides everything but the tabs by CSS (DESIGN_FOCUS_COLOUR_FRAME C8): a hidden box takes no room, whatever its min-width.
+    if (cs && cs.display === 'none') continue;
     // #index and #bg carry `margin-left: auto`, which getComputedStyle reports as the free space left over (not a fixed margin): skip it.
     const autoLeft = c.id === 'index' || c.id === 'bg';
     const margins = cs ? (autoLeft ? 0 : pxOf(cs.marginLeft)) + pxOf(cs.marginRight) : 0;
@@ -418,8 +420,10 @@ function paint(doc, payload, bridge, capacity = null, prevHidden = -1) {
   // and asks again below only if it still needs one (PR #227 Miguel r2 N1).
   fadeState.repaintWhenClear = null;
   if (dragState.key !== null) { dragState.held = { doc, payload, bridge }; return; }
+  const more = doc.getElementById('focus-more');
+  if (focusState.on) { paintFocus(doc, payload, bridge, capacity, prevHidden); return; }
+  if (more) { more.hidden = true; more.textContent = ''; }
   const tabs = doc.getElementById('tabs');
-  const pane = doc.getElementById('pane');
   // `model` is the tabs main says have a place on the strip (1B); which of them FIT is this page's to say (2A).
   const model = payload && Array.isArray(payload.model) ? payload.model : [];
   const room = stripRoom(doc);
@@ -427,13 +431,7 @@ function paint(doc, payload, bridge, capacity = null, prevHidden = -1) {
   const shownKeys = new Set(shown.map(e => e.key));
   const hiddenKeys = model.filter(e => e && !shownKeys.has(e.key)).map(e => e.key);
   tabs.replaceChildren(...withGhosts(doc, shown.map(e => paintTab(doc, e, bridge, model)), shown, hiddenKeys));
-  const info = paneFor(payload);
-  pane.hidden = info === null;
-  const text = doc.getElementById('pane-text');
-  const retry = doc.getElementById('pane-retry');
-  text.textContent = info ? info.text : '';
-  retry.hidden = !(info && info.retry);
-  retry.onclick = info && info.retry ? () => bridge.select(info.retry) : null;
+  paintPane(doc, payload, bridge);
   // ▾: the running-sessions menu (Windowless sessions PR 2). Busy until main's
   // menu closes -- listing takes ~1-2 s -- and freed even when it fails.
   const bg = doc.getElementById('bg');
@@ -481,6 +479,83 @@ function paint(doc, payload, bridge, capacity = null, prevHidden = -1) {
     if (fadeState.ghosts.length > 0) fadeState.repaintWhenClear = { doc, payload, bridge };
     else if (hidden.length !== prevHidden) paint(doc, payload, bridge, Math.min(capacity !== null ? capacity : Infinity, shown.length) - 1, hidden.length);
   }
+}
+
+/** The area under the strip while the selected tab has no page of its own (paneFor). */
+function paintPane(doc, payload, bridge) {
+  const pane = doc.getElementById('pane');
+  const info = paneFor(payload);
+  pane.hidden = info === null;
+  const text = doc.getElementById('pane-text');
+  const retry = doc.getElementById('pane-retry');
+  text.textContent = info ? info.text : '';
+  retry.hidden = !(info && info.retry);
+  retry.onclick = info && info.retry ? () => bridge.select(info.retry) : null;
+}
+
+// --- focus mode's tab row (documentation/DESIGN_FOCUS_COLOUR_FRAME.md) ------------------------------
+// Told focus mode is on (main's `focus-mode` push), the page draws only the worktree tab row: which tabs, which marks and
+// which one is open are app/tab-lanes.js focusRow's (F2, F3, C6, C7); the look is tab-strip.html's body.focus-mode rules
+// (everything else on the strip is hidden there, C8). One strip document per window, so this is a singleton.
+const focusState = { on: false };
+
+function paintFocusTab(doc, t, bridge) {
+  const tab = el(doc, 'div', t.open ? 'tab focus-tab open' : 'tab focus-tab');
+  tab.dataset.key = t.key;
+  tab.title = t.label;
+  const ps = typeof module !== 'undefined' && module.exports ? require('./program-status-display') : root.programStatusDisplay;
+  for (const d of ps.stripDots({ working: t.working, needsInput: t.needsInput, program: t.program })) {
+    tab.appendChild(el(doc, 'span', `dot ${d.cls}`)).title = d.title;
+  }
+  tab.appendChild(el(doc, 'span', 'label', t.label));
+  tab.addEventListener('click', () => bridge.select(t.key));
+  return tab;
+}
+
+function paintFocus(doc, payload, bridge, capacity = null, prevMore = -1) {
+  const tabs = doc.getElementById('tabs');
+  const model = payload && Array.isArray(payload.model) ? payload.model : [];
+  const room = stripRoom(doc);
+  const cap = capacity !== null ? capacity : room === null ? undefined : tabLanes.focusCapacityFor(room);
+  const row = tabLanes.focusRow(model, cap);
+  tabs.replaceChildren(...row.tabs.map(t => paintFocusTab(doc, t, bridge)));
+  const more = doc.getElementById('focus-more');
+  if (more) {
+    more.hidden = row.more === 0;
+    more.textContent = row.more > 0 ? `+${row.more}` : '';
+    more.title = row.more > 0 ? `${row.more} more tab${row.more === 1 ? '' : 's'}. Leave focus mode (Ctrl+Shift+F) for the Lanes menu.` : '';
+  }
+  paintPane(doc, payload, bridge);
+  // As the strip's refit: the "+N" took room after the measure, or the window shrank. One fewer each pass; a pass that left
+  // out no more than the last one means the rest must stay: stop.
+  if (room !== null && row.tabs.length > 1 && tabs.scrollWidth > tabs.clientWidth + 1 && row.more !== prevMore) {
+    paintFocus(doc, payload, bridge, Math.min(typeof cap === 'number' ? cap : Infinity, row.tabs.length) - 1, row.more);
+  }
+}
+
+/** Focus mode on or off (only a real true is on): the body class, and a repaint of `payload` when one is given. */
+function setFocusMode(doc, on, payload, bridge) {
+  focusState.on = on === true;
+  // The focus row paints past withGhosts, so what the strip last showed is stale on either side of the switch: forget it, or a
+  // tab that ended during focus mode fades out as a late ghost when it ends (Miguel G4).
+  fadeState.prevKeys = []; fadeState.prevLabels = new Map(); fadeState.ghosts = [];
+  if (doc && doc.body && doc.body.classList) doc.body.classList.toggle('focus-mode', focusState.on);
+  if (doc && payload) paint(doc, payload, bridge);
+}
+
+/**
+ * The selected tab's app and text colours for focus mode's row (C3, C12): `{ bg, text }`, each written only when it is a
+ * #rrggbb (it goes into a style property), otherwise removed so the strip's own colour shows.
+ */
+const FRAME_HEX = /^#[0-9a-f]{6}$/i;
+function paintFrame(doc, colours) {
+  if (!doc || !doc.documentElement) return false;
+  const style = doc.documentElement.style;
+  const c = colours && typeof colours === 'object' ? colours : {};
+  for (const [prop, v] of [['--frame-bg', c.bg], ['--frame-text', c.text]]) {
+    if (typeof v === 'string' && FRAME_HEX.test(v)) style.setProperty(prop, v); else style.removeProperty(prop);
+  }
+  return true;
 }
 
 // The Lanes ▾ button (1B + 2A): one native menu (main builds it) of the lanes with no tab and the tabs this page hid, with
@@ -771,7 +846,7 @@ function paintLeanFaces(doc, faces, on) {
   box.replaceChildren(...nodes);
 }
 
-const api = { paneFor, alertFor, resourceWarnOf, issuesView, issueLine, issuePick, paint, fade, paintAccent, paintLean, paintLeanFaces, paintStopAll, windowChrome, GLYPHS, LEAN_FACES_MAX };
+const api = { paneFor, alertFor, resourceWarnOf, issuesView, issueLine, issuePick, paint, fade, paintAccent, paintFrame, setFocusMode, paintLean, paintLeanFaces, paintStopAll, windowChrome, GLYPHS, LEAN_FACES_MAX };
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = api;
@@ -782,6 +857,9 @@ if (typeof module !== 'undefined' && module.exports) {
   }
   if (root.strip && typeof root.strip.onAccent === 'function') {
     root.strip.onAccent((hex) => paintAccent(root.document, hex));
+  }
+  if (root.strip && typeof root.strip.onFrame === 'function') {
+    root.strip.onFrame((colours) => paintFrame(root.document, colours));
   }
   if (root.strip && typeof root.strip.stopAll === 'function') paintStopAll(root.document, root.strip);
   if (root.strip && typeof root.strip.onLean === 'function') {
@@ -805,6 +883,10 @@ if (typeof module !== 'undefined' && module.exports) {
   if (root.strip && typeof root.strip.onModel === 'function') {
     let lastPayload = null;
     root.strip.onModel((payload) => { lastPayload = payload; paint(root.document, payload, root.strip); });
+    // Focus mode (DESIGN_FOCUS_COLOUR_FRAME C2): the strip becomes the worktree tab row, and back.
+    if (typeof root.strip.onFocusMode === 'function') {
+      root.strip.onFocusMode((on) => setFocusMode(root.document, on, lastPayload, root.strip));
+    }
     // A resize changes the room the tabs have; the next poll would catch it, this does it now.
     // Watch the strip itself: the window's resize event can fire before the strip has its new width.
     const barEl = root.document && root.document.getElementById('strip');

@@ -67,6 +67,13 @@ test('the strip page wires its accent: the bridge listens, the page paints (#64)
   assert.match(read('app/preload-strip.js'), /removeAllListeners\('strip-accent'\)/);
 });
 
+test('the strip page wires focus mode\'s pushes: the row\'s colours and focus mode on/off (DESIGN_FOCUS_COLOUR_FRAME C2/C3)', () => {
+  // Read as text here, not in tab-strip-focus.test.js: tab-strip.js is a mutated module.
+  const js = read('app/tab-strip.js');
+  assert.match(js, /root\.strip\.onFrame\(\(colours\) => paintFrame\(root\.document, colours\)\)/);
+  assert.match(js, /root\.strip\.onFocusMode\(\(on\) => setFocusMode\(root\.document, on, lastPayload, root\.strip\)\)/);
+});
+
 test('J1: a sweep failure cannot reach the ok flag that melt returns', () => {
   // Dexter, PR #42, J1, and a defect in my own H5 fix. `withFileLock` throws if it
   // cannot acquire, and that throw escaped `melt()` AFTER the vault was replaced
@@ -606,6 +613,8 @@ const CLAUDE_FOLDER_ALLOWED = [
   ['host/settings-writer.js', "path.join(cwd, '.claude', 'settings.local.json')", 'project-level'],
   ['host/settings-writer.js', "path.join(cwd, '.claude', 'settings.json')", 'project-level'],
   ['host/wand-skills.js', "path.join(projectDir, '.claude', 'skills')", 'project-level'],
+  ['host/model-guard.js', "path.join(cwd, '.claude', 'settings.json')", 'project-level (PR #291: the env block key names the CLI merges)'],
+  ['host/model-guard.js', "path.join(cwd, '.claude', 'settings.local.json')", 'project-level (PR #291)'],
   ['host/settings-writer.js', "path.join(configDir, '.claude.json')", 'a file inside the config dir, which is the CLI global config when it is relocated (findUserTheme)'],
   ['host/settings-writer.js', "path.basename(configDir) === '.claude'", 'the default config dir, whose global config .claude.json sits beside it (findUserTheme)'],
   ['host/probe-seams.js', 'not gh / ~/.claude', 'a log message, no path built'],

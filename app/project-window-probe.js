@@ -174,6 +174,24 @@ function createProbeApi(pw) {
             + "statusFields: (() => { const el = document.getElementById('status-fields'); if (!el) return null; const r = el.getBoundingClientRect(); return { hidden: el.hidden, text: el.textContent, rect: { left: Math.round(r.left), width: Math.round(r.width), right: Math.round(r.right) }, viewport: window.innerWidth, display: getComputedStyle(el).display, scrollWidth: el.scrollWidth, focusRight: Math.round(((document.getElementById('focus-btn') || el).getBoundingClientRect()).right) }; })() })"));
         } catch (err) { viewDom = { error: err.message }; }
       }
+      // Focus mode's colour frame (documentation/DESIGN_FOCUS_COLOUR_FRAME.md; verify/probe-focus-frame.js): the strip's row as painted,
+      // where main put the selected view, and the view's frame (the terminal box, the picture, the page's colour) as laid out.
+      let focusFrame = null;
+      try {
+        const stripSide = JSON.parse(await pw.win.webContents.executeJavaScript(
+          "JSON.stringify((() => { const s = document.getElementById('strip'); const cs = getComputedStyle(s); const more = document.getElementById('focus-more');"
+          + " return { on: document.body.classList.contains('focus-mode'), height: Math.round(s.getBoundingClientRect().height), bg: cs.backgroundColor,"
+          + " frameBg: document.documentElement.style.getPropertyValue('--frame-bg'), frameText: document.documentElement.style.getPropertyValue('--frame-text'),"
+          + " shown: [...s.children].filter(c => c.getBoundingClientRect().width > 0).map(c => c.id || c.className),"
+          + " more: more && !more.hidden ? more.textContent : null,"
+          + " tabs: [...document.querySelectorAll('#tabs .tab')].map(t => { const l = t.querySelector('.label'); const lc = l ? getComputedStyle(l) : null; return { key: t.dataset.key, label: l ? l.textContent : null, open: t.classList.contains('open'), opacity: getComputedStyle(t).opacity, labelColor: lc ? lc.color : null, line: lc ? lc.borderBottomWidth + ' ' + lc.borderBottomColor : null, kids: [...t.children].map(k => k.className) }; }) }; })())"));
+        const viewSide = sel ? JSON.parse(await sel.webContents.executeJavaScript(
+          "JSON.stringify((() => { const r = (id) => { const e = document.getElementById(id); if (!e) return null; const b = e.getBoundingClientRect(); return { left: Math.round(b.left), top: Math.round(b.top), right: Math.round(innerWidth - b.right), bottom: Math.round(innerHeight - b.bottom), width: Math.round(b.width), height: Math.round(b.height) }; };"
+          + " return { on: document.body.classList.contains('focus-mode'), innerWidth, innerHeight, termwrap: r('termwrap'), bg: r('bg'), dock: r('dock'),"
+          + " bodyBg: getComputedStyle(document.body).backgroundColor, appColour: getComputedStyle(document.documentElement).getPropertyValue('--bg').trim(),"
+          + " accent: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim(), line: getComputedStyle(document.getElementById('termwrap')).boxShadow }; })())")) : null;
+        focusFrame = { strip: stripSide, view: viewSide, viewBounds: sel ? sel.getBounds() : null };
+      } catch (err) { focusFrame = { error: err.message }; }
       // No menu bar: no application menu AND none on the window.
       const noMenuBar = Menu.getApplicationMenu() === null && !pw.win.isMenuBarVisible();
       // Layout pass L2 (#28): a frameless window's content fills the whole
@@ -200,7 +218,7 @@ function createProbeApi(pw) {
         focusMode: pw.focusMode, lean: pw.leanBridge ? pw.leanBridge.view() : null,
         // the interface font the strip page was given (an install-wide setting main pushes to EVERY window's strip): verify/probe-two-projects.js
         fontUi: await pw.win.webContents.executeJavaScript("document.documentElement.style.getPropertyValue('--font-ui')").catch(() => null),
-        mode: MODE, selectedKey: snap.selectedKey, tabs: model, hosts, stripDom, stripOccupancy, stripChrome, stripLayout, viewDom, noMenuBar, windowFrame,
+        mode: MODE, selectedKey: snap.selectedKey, tabs: model, hosts, stripDom, stripOccupancy, stripChrome, stripLayout, viewDom, focusFrame, noMenuBar, windowFrame,
         // 1B: the keys main says have a tab, and the Lanes menu's rows (Not started / Merged, with the ones closed by hand)
         stripKeys: snap.strip.map(e => e.key), lanes: snap.lanes,
         // #139 / #160: the merged close's notice, and whether develop is closed (the pane's empty-window line)

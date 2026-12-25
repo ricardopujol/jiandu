@@ -53,6 +53,9 @@
  *                                  hide). Regenerable, last-writer-wins: a bad value only centres Home at its default size.
  *   'look-global'                 written by Electron MAIN, app/main.js UI_KEY,
  *                                  not by the host (see below).
+ *   'model-offer-global'           written by Electron MAIN, app/model-offer-bridge.js OFFER_KEY (DESIGN_MODEL_OFFER.md): the
+ *                                  model targets seen (the menu's New tag) and the offers closed with Not now. Install-wide,
+ *                                  regenerable, last-writer-wins.
  *
  * The list above was re-derived by grepping host/ and app/ for every store key
  * (STORE_KEY / UI_KEY constants and store.read/write/update calls), and

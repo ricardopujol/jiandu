@@ -634,9 +634,11 @@ async function main() {
   const pre = await viewState(app);
   await command(app, { cmd: 'key', key: 'F', modifiers: ['control', 'shift'] });
   const inFocus = await waitFor(async () => { const v = await viewState(app); return v.focus && !v.header ? v : null; }, 4000);
-  check('10: focus mode: only the terminal -- no header, the terminal fills the area',
-    !!inFocus && Math.abs(inFocus.termwrap.width - inFocus.dock.width) <= 1 && Math.abs(inFocus.termwrap.height - inFocus.dock.height) <= 1, inFocus ? JSON.stringify([inFocus.termwrap.width, inFocus.dock.width]) : 'never entered');
-  check('10: ...and the view took the strip\'s 34 px', !!inFocus && Math.abs(inFocus.innerHeight - pre.innerHeight - 34) <= 1, inFocus ? `${pre.innerHeight} -> ${inFocus.innerHeight}` : '');
+  // DESIGN_FOCUS_COLOUR_FRAME C1/C2: the terminal fills the area inside the 7 px frame (left, right, bottom), and the view moved up
+  // to the 28 px focus row, so it gained 34 - 28 = 6 px.
+  check('10: focus mode: only the terminal -- no header, the terminal fills the area inside the 7 px frame',
+    !!inFocus && Math.abs(inFocus.termwrap.width - (inFocus.dock.width - 14)) <= 1 && Math.abs(inFocus.termwrap.height - (inFocus.dock.height - 7)) <= 1, inFocus ? JSON.stringify([inFocus.termwrap.width, inFocus.termwrap.height, inFocus.dock.width, inFocus.dock.height]) : 'never entered');
+  check('10: ...and the view moved up to the 28 px focus row (6 px taller)', !!inFocus && Math.abs(inFocus.innerHeight - pre.innerHeight - 6) <= 1, inFocus ? `${pre.innerHeight} -> ${inFocus.innerHeight}` : '');
   const focusAgree = await sizesAgree(app);
   check('10: ...with terminal, fit and pty agreeing', focusAgree.ok, sizeText(focusAgree.s));
   await command(app, { cmd: 'key', key: 'F', modifiers: ['control', 'shift'] });
@@ -899,7 +901,7 @@ async function main() {
     check('12: ...unfolding brings it back where it was', unfoldedF.floats.length === 1 && Math.abs(flOf(unfoldedF, 'vault').rect.left - restRect.left) <= 1);
     await command(app, { cmd: 'key', key: 'F', modifiers: ['control', 'shift'] });
     const focusF = await waitFor(async () => { const v = await viewState(app); return v.focus && v.floats.every(f => f.display === 'none') ? v : null; }, 4000);
-    check('12: focus mode hides the float (display none) and the terminal fills the area', !!focusF && Math.abs(focusF.termwrap.width - focusF.dock.width) <= 1, focusF ? '' : 'never hidden');
+    check('12: focus mode hides the float (display none) and the terminal fills the area inside the 7 px frame', !!focusF && Math.abs(focusF.termwrap.width - (focusF.dock.width - 14)) <= 1, focusF ? '' : 'never hidden');
     await command(app, { cmd: 'key', key: 'F', modifiers: ['control', 'shift'] });
     const outF = await waitFor(async () => { const v = await viewState(app); return !v.focus && v.floats.length === 1 && v.floats[0].display !== 'none' ? v : null; }, 4000);
     check('12: ...and leaving focus mode shows it again', !!outF);

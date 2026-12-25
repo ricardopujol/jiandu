@@ -38,6 +38,19 @@ test('only a #rrggbb is kept; nothing else reaches the strip', () => {
   assert.strictEqual(s.report('tab', '#00ff88'), false);
 });
 
+test('forget clears the tab\'s own colour, so the strip\'s own shows again (Miguel G1)', () => {
+  const s = createStripAccent();
+  const a = {};
+  const b = {};
+  s.report(a, '#00ff88');
+  s.report(b, '#ff00aa');
+  assert.strictEqual(s.forget(a), true);
+  assert.strictEqual(s.show(a), null);
+  assert.strictEqual(s.show(b), '#ff00aa', 'only that tab\'s');
+  assert.strictEqual(s.forget(a), false, 'nothing left to forget');
+  for (const junk of [null, undefined, 'tab', 5]) assert.strictEqual(s.forget(junk), false, String(junk));
+});
+
 test('no selected view shows null', () => {
   const s = createStripAccent();
   assert.strictEqual(s.show(null), null);

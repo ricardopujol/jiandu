@@ -895,3 +895,32 @@ test('boxHoldsLine: the box still holding the typed line (even a little changed)
   const long = PANEL + words(1999);
   assert.strictEqual(boxHoldsLine(wrapBox(long, 80, 15), long), true, 'only its scrolled tail is in sight');
 });
+
+// --- DESIGN_MODEL_OFFER.md: an alias is confirmed by the catalogue's target for it ---------------------------
+
+const TARGETS = { opus: 'claude-opus-5-6', sonnet: 'claude-sonnet-5-6', mythos: 'claude-mythos-1' };
+
+test('modelMatches with the catalogue: a tier alias is confirmed by its target id, 1M suffix rules kept', () => {
+  assert.strictEqual(modelMatches('claude-opus-5-6', 'opus', TARGETS), true);
+  assert.strictEqual(modelMatches('claude-opus-5-5', 'opus', TARGETS), false, 'the older model of the family is not the switch');
+  assert.strictEqual(modelMatches('claude-opus-5-6[1m]', 'opus[1m]', TARGETS), true);
+  assert.strictEqual(modelMatches('claude-opus-5-6', 'opus[1m]', TARGETS), false);
+  assert.strictEqual(modelMatches('claude-opus-5-6[1m]', 'opus', TARGETS), false);
+  assert.strictEqual(modelMatches('claude-mythos-1', 'mythos', TARGETS), true, 'a tier the four aliases do not name');
+  assert.strictEqual(modelMatches('claude-mythos-0', 'mythos', TARGETS), false);
+});
+
+test('modelMatches with the catalogue: an alias it does not name, and a full id, keep the old rules', () => {
+  assert.strictEqual(modelMatches('claude-haiku-5-5', 'haiku', TARGETS), true);
+  assert.strictEqual(modelMatches('claude-opus-5-5', 'claude-opus-5-5', TARGETS), true);
+  assert.strictEqual(modelMatches('claude-opus-5-5', 'opus', null), true);
+  assert.strictEqual(modelMatches('claude-opus-5-5', 'opus', { opus: 7 }), true, 'a target that is not a string is no target');
+});
+
+test('planSwitch with the catalogue: Opus 5.5 running, opus asked, is a switch to wait for, not "already running"', () => {
+  const p = planSwitch({ kind: 'model', raw: 'opus', current: 'claude-opus-5-5', screen: 'ready', connected: true, aliasTargets: TARGETS });
+  assert.strictEqual(p.ok, true);
+  assert.strictEqual(p.alreadyRunning, false);
+  const q = planSwitch({ kind: 'model', raw: 'opus', current: 'claude-opus-5-6', screen: 'ready', connected: true, aliasTargets: TARGETS });
+  assert.strictEqual(q.alreadyRunning, true);
+});
