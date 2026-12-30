@@ -35,7 +35,7 @@ const path = require('path');
 const ROOT = path.join(__dirname, '..');
 const HARNESS_DIR = path.join(ROOT, '.harness');
 const { createHygieneRegistry } = require('./lib/process-hygiene');
-const { readIdentity } = require(path.join(ROOT, 'host', 'host-identity'));
+const { liveHostsUnder } = require(path.join(ROOT, 'verify', 'lib', 'run-hosts'));
 const { normPath } = require(path.join(ROOT, 'host', 'project-layout'));
 const { tmpDir } = require(path.join(ROOT, 'test', 'tmp-dir'));
 
@@ -152,18 +152,9 @@ function command(app, cmd, timeoutMs = 30000) {
 
 const seenPids = require(path.join(ROOT, 'verify', 'lib', 'seen-pids')).createSeenPids();
 function killEverything() {
-  let files = [];
-  try { files = fs.readdirSync(path.join(HARNESS_DIR, 'hosts')).filter((f) => f.endsWith('.json')); } catch { return; }
-  const inside = realTmp.toLowerCase() + path.sep;
-  for (const f of files) {
-    const id = readIdentity({ dir: HARNESS_DIR, port: Number(f.replace(/\.json$/, '')) });
-    let real = '';
-    try { real = fs.realpathSync.native(id.cwd).toLowerCase(); } catch { real = id && id.cwd ? path.resolve(id.cwd).toLowerCase() : ''; }
-    if (!id || !(real.startsWith(inside) || path.resolve(id.cwd).toLowerCase().startsWith(path.resolve(tmp).toLowerCase() + path.sep))) continue;
-    let raw = null;
-    try { raw = JSON.parse(fs.readFileSync(path.join(HARNESS_DIR, 'hosts', f), 'utf8')); } catch { raw = null; }
-    seenPids.add(id.pid, raw && raw.processStartedAt);
-  }
+  // The live hosts whose folder is inside `tmp`, by REAL path (8.3 vs long temp path, #237), each with the start it wrote, so
+  // seenPids.add(pid, processStartedAt) can prove and end it (#233).
+  for (const id of liveHostsUnder(HARNESS_DIR, tmp)) seenPids.add(id.pid, id.processStartedAt);
   seenPids.endAll();
 }
 hygiene.addCleanup(killEverything);
