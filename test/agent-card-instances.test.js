@@ -56,7 +56,31 @@ test('property: instanceRows never invents a card, and never loses one', () => {
 test('the host puts each instance on the mood frame with its own portrait', () => {
   const host = read('host/host.js');
   assert.match(host, /const instances = mood\.instancesOf\(agent\);/);
-  assert.match(host, /out\.instances = instances\.map\(\(i\) => \(\{ \.\.\.i, portrait: portraitOf\(agent, BG_WAIT_DETAILS\.has\(i\.detail\) \? i\.state : i\.detail, i\.state\) \}\)\);/);
+  assert.match(host, /out\.instances = instances\.map\(\(i\) => \{\s*const card = \{ \.\.\.i, portrait: portraitOf\(agent, BG_WAIT_DETAILS\.has\(i\.detail\) \? i\.state : i\.detail, i\.state\) \};/);
+  // BACKLOG #200: and each instance its own run's file, by its agent id (host/agent-file.js fileFor).
+  assert.match(host, /const own = fileShown\(agentFiles\.fileFor\(i\.agentId, live\)\);\s*if \(own\) card\.file = own;/);
+});
+
+test('instanceRows (PR #294 Miguel 1 / Dexter 2): each instance card says its own run\'s "Now:", never the newest run\'s', () => {
+  const cards = D.instanceRows(row({ task: 'Review PR 13', instances: [
+    { id: 't1', state: 'working', detail: 'working', task: 'Review PR 12' },
+    { id: 't2', state: 'working', detail: 'working', task: 'Review PR 13' },
+    { id: 't3', state: 'happy', detail: 'happy', ended: true },
+  ] }));
+  assert.deepStrictEqual(cards.map(c => c.task), ['Review PR 12', 'Review PR 13', undefined]);
+  assert.ok(!('task' in cards[2]), 'a finished run with no task of its own has none, not the name\'s');
+});
+
+test('instanceRows (#200): each instance card carries its own run\'s file, never the name\'s', () => {
+  const cards = D.instanceRows(row({ file: 'app/name.js', instances: [
+    { id: 'toolu_A', state: 'working', detail: 'reading', file: 'app/a.js' },
+    { id: 'toolu_B', state: 'working', detail: 'working' },
+    { id: 'toolu_C', state: 'working', detail: 'working', file: '' },
+  ] }));
+  assert.deepStrictEqual(cards.map(c => c.file), ['app/a.js', undefined, undefined]);
+  assert.ok(!('file' in cards[1]) && !('file' in cards[2]), 'no file of its own: none at all, not the name\'s');
+  const one = row({ file: 'app/name.js' });
+  assert.strictEqual(D.instanceRows(one)[0].file, 'app/name.js', 'the one card is the name\'s, file included');
 });
 
 test('the roster draws one card per instance, and the Ã—N badge is gone', () => {
@@ -122,7 +146,8 @@ test('A11 S5: agent-card-display\'s header no longer says its counts are for a Ã
 test('A11 S8: the live roster card is drawn by activeCardHtml, which renderRoster calls per card', () => {
   const js = rendererSource();
   assert.match(js, /function activeCardHtml\(r, counts\) \{/);
-  assert.match(js, /paintAgents\(shown\.flatMap\(\(r\) => window\.agentStateDisplay\.instanceRows\(r\)\)\.map\(\(r\) => \(r\.explainer \? explainerCardHtml\(false\) : activeCardHtml\(r, counts\)\)\)\.join\(''\) \+\s*visitorsTail\);/);   // #205: then the visitors
+  assert.match(js, /const cards = shown\.flatMap\(\(r\) => window\.agentStateDisplay\.instanceRows\(r\)\);/);
+  assert.match(js, /paintAgents\(cards\.map\(\(r\) => \(r\.explainer \? explainerCardHtml\(false\) : activeCardHtml\(r, counts\)\)\)\.join\(''\) \+\s*visitorsTail\);/);   // #205: then the visitors
 });
 
 // ---- PR #239 Miguel Y1 (A9): two cards on one face key each keep their own live video ----------------------------------------

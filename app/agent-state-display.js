@@ -104,11 +104,14 @@ const goodInstance = (i) => !!i && typeof i === 'object' && typeof i.id === 'str
 function instanceRows(row) {
   const list = row && Array.isArray(row.instances) ? row.instances.filter(goodInstance) : [];
   if (list.length < 2) return [row];
-  const { instances, cause, wait, ...base } = row;
+  // The name's file (BACKLOG #200) and task line (#101) are the newest of its runs': an instance card carries only its own run's.
+  const { instances, cause, wait, file, task, ...base } = row;
   return list.map((i) => {
     const card = { ...base, instance: i.id, state: i.state, detail: typeof i.detail === 'string' ? i.detail : i.state,
       portrait: i.portrait && typeof i.portrait === 'object' ? i.portrait : base.portrait };
     if (typeof i.cause === 'string') card.cause = i.cause;
+    if (typeof i.file === 'string' && i.file !== '') card.file = i.file;
+    if (typeof i.task === 'string' && i.task !== '') card.task = i.task;
     if (i.wait && typeof i.wait === 'object') card.wait = i.wait;
     // PR #239 Dexter 4: a finish still flashing offers no Pause, and a live card's Pause names its own run.
     if (i.ended === true) card.ended = true;

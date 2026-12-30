@@ -888,9 +888,35 @@ test('loaded as plain scripts in one scope, setting-reader.js and dock-probe.js 
   assert.strictEqual(ctx.__dockProbe, undefined, 'loading the driver installs nothing: renderer.js calls install() on a ?probe=1 page');
 });
 
+test('PR #294: host.js feeds the file tracker AFTER the mood machine, with the machine\'s runs, and sends one frame per agent per tick', () => {
+  const host = read('host/host.js');
+  // Dexter 1/3: read after the machine. The handler is synchronous; the tracker runs in a microtask once it returned.
+  assert.match(host, /changesNotifier\.handle\(ev\);\s*noteAgentFile\(ev\);/, 'every event, before any early return');
+  assert.match(host, /function noteAgentFile\(ev\) \{\s*queueMicrotask\(\(\) => noteAgentFileNow\(ev\)\);\s*\}/);
+  assert.ok(host.includes("hookBridge.on('event', (ev) => {"), 'the hook handler is not async, so the microtask runs after its mood.handle');
+  assert.match(host, /const runOfAgent = \(agentId\) => \{ const i = mood\.runs\(\)\.find\(x => x\.agentId === agentId\); return i \? \{ id: i\.run, name: i\.name \} : null; \};/);
+  assert.match(host, /const live = mood\.runs\(\);/, 'Dexter r2 #1: read by the run token, which follows adopt()');
+  assert.match(host, /fileRedraw\.add\(agent\);\s*if \(fileFlush\) return;\s*fileFlush = setImmediate\(/, 'Miguel 3: coalesced');
+  assert.match(host, /const FILE_ROOTS = \[CWD, realPathLoose\(path\.resolve\(CWD\)\)\];/, 'Miguel 4: both spellings of the folder');
+  assert.match(host, /agentFiles\.fileOf\(agent, live\)/);
+  assert.match(host, /agentFiles\.fileFor\(i\.agentId, live\)/);
+});
+
+test('app/agent-glance-display.js (#104, #101, #200) is an IIFE that publishes one global', () => {
+  const src = read('app/agent-glance-display.js');
+  assert.match(src, /^\(function \(root\) \{$/m);
+  assert.match(src, /root\.agentGlance = API;/);
+});
+
 // Moved from test/chat-display.test.js when app/chat-display.js joined Stryker's mutate list (PR #295 Miguel L4).
 test('app/chat-display.js cannot parse HTML at all: no innerHTML, outerHTML, insertAdjacentHTML, document.write or DOMParser', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'app', 'chat-display.js'), 'utf8')
     .split('\n').filter(l => !/^\s*(\/\/|\*|\/\*)/.test(l)).join('\n');
   assert.doesNotMatch(src, /innerHTML|outerHTML|insertAdjacentHTML|document\.write|DOMParser|createContextualFragment|srcdoc/);
+});
+
+test('PR #294 with #291: the new-model offer is a top bar too, so the faces sit under it (and under it again below the terminal bar)', () => {
+  const css = read('app/agents-glance.css');
+  assert.match(css, /#termwrap:has\(#model-offer:not\(\[hidden\]\)\) #agents-glance \{ top: 44px; \}/);
+  assert.match(css, /body\.bar-open #termwrap:has\(#model-offer:not\(\[hidden\]\)\) #agents-glance \{ top: 84px; \}/);
 });

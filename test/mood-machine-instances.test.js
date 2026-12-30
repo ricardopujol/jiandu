@@ -356,3 +356,20 @@ test('A4: a finished instance\'s row says it ended; a live row carries its run\'
   assert.deepStrictEqual(rows.map(x => [x.id, x.ended === true, x.agentId]), [['toolu_A', true, undefined], ['toolu_B', false, b.id]],
     'a flash is no run to pause, so it names none');
 });
+
+test('PR #294 Miguel 1 / Dexter 2: each live row carries its OWN run\'s task line; a finish still flashing carries none', () => {
+  const r = rig();
+  const spawn = (key, description) => {
+    r.send('PreToolUse', { tool_name: 'Agent', tool_use_id: key, tool_input: { subagent_type: 'dexter', description } });
+  };
+  spawn('toolu_A', 'Review PR 12');
+  spawn('toolu_B', 'Review PR 13');
+  let rows = r.m.instancesOf('dexter');
+  assert.deepStrictEqual(rows.map(x => [x.id, x.task]), [['toolu_A', 'Review PR 12'], ['toolu_B', 'Review PR 13']]);
+  r.send('PreToolUse', { tool_name: 'Read', tool_use_id: 'tr1', tool_input: { file_path: 'C:/a' }, agent_id: 'adexter-a', agent_type: 'dexter' });
+  r.send('SubagentStop', { agent_id: 'adexter-a', agent_type: 'dexter' });
+  rows = r.m.instancesOf('dexter');
+  assert.deepStrictEqual(rows.map(x => [x.id, x.ended === true, x.task]), [['toolu_A', true, undefined], ['toolu_B', false, 'Review PR 13']]);
+  spawn('toolu_C', '   ');
+  assert.strictEqual(r.m.instancesOf('dexter').find(x => x.id === 'toolu_C').task, undefined, 'a blank line is no task');
+});

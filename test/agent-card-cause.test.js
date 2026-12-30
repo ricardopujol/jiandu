@@ -37,6 +37,8 @@ test('the host puts the cause on the mood frame, and re-sends the frame when onl
 test('the roster card draws the cause as its title and on the words under the name', () => {
   const js = rendererSource();
   assert.match(js, /const cause = window\.agentStateDisplay\.causeTitle\(r\.state, r\.cause\);/);
-  assert.match(js, /\(cause \? ` title="\$\{escapeHtml\(cause\)\}"` : ''\)/);
+  // G3 "B" (#200): the card's hover is the cause, then the file (app/agent-glance-display.js cardTitle).
+  assert.match(js, /const cardTitle = window\.agentGlance\.cardTitle\(cause, r\.file\);/);
+  assert.match(js, /\(cardTitle \? ` title="\$\{escapeHtml\(cardTitle\)\}"` : ''\)/);
   assert.match(js, /<div class="state"\$\{cause \? ` title="\$\{escapeHtml\(cause\)\}"` : ''\}>/);
 });
