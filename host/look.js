@@ -339,7 +339,7 @@ function sanitizeDim(v) {
 }
 
 module.exports = {
-  parseHex, formatHex, sanitizeLook, effectiveMode, cliThemeFor, resolveLook, mix, SAFE_LOOK_LIGHT, LIGHT_BG_FLOOR, derivePalette, terminalOverride, applyLook, luminance, sanitizeDim,
+  parseHex, normalHex, formatHex, sanitizeLook, effectiveMode, cliThemeFor, resolveLook, mix, SAFE_LOOK_LIGHT, LIGHT_BG_FLOOR, derivePalette, terminalOverride, applyLook, luminance, sanitizeDim,
   contrastRatio, ensureContrast, ensureContrastAll, MIN_CONTRAST,
   DEFAULT_LOOK, MAX_DARKNESS, ACCEPTED_EXTENSIONS, DEFAULT_DIM, MAX_DIM,
 };

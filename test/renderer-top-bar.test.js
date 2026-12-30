@@ -8,13 +8,14 @@
  * Repo-scanning, so deliberately NOT in Stryker's command.
  */
 const test = require('node:test');
+const { rendererSource } = require('./renderer-source');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
 
 const { MODEL_CHOICES, EFFORT_LEVELS, typingKeys } = require('../app/top-bar-display');
 
-const JS = fs.readFileSync(path.join(__dirname, '..', 'app', 'renderer.js'), 'utf8');
+const JS = rendererSource();
 const HTML = fs.readFileSync(path.join(__dirname, '..', 'app', 'renderer.html'), 'utf8');
 
 // The body of `if (msg.type === 'X') { ... return; }`, up to the next branch.
@@ -109,6 +110,18 @@ test('the chosen accent is the one source: cursor, strip report and live preview
   assert.match(JS, /accentPreview\.frameThrottle\(\(cb\) => requestAnimationFrame\(cb\), paintAccentPreview\)/, 'one repaint per frame (F3)');
   // Nothing hard-codes the default accent onto a live surface: --model-accent is only ever set from cueColour.
   assert.strictEqual((JS.match(/setProperty\('--model-accent'/g) || []).length, 1);
+});
+
+test('every applied look tells the strip its app and text colours, for focus mode\'s row (C3/C12, Miguel Y2)', () => {
+  // Without this call the focus row falls back to the strip's own colour and nothing else would fail.
+  const apply = fnBody('applyTheme');
+  const chrome = apply.indexOf('const c = theme.chrome');
+  const report = apply.search(/reportFrameToStrip\(c\)/);
+  assert.ok(report !== -1, 'applyTheme must report the look\'s frame colours to the strip');
+  assert.ok(chrome !== -1 && chrome < report, 'it reports the look\'s own chrome colours');
+  const fn = fnBody('reportFrameToStrip');
+  assert.match(fn, /if \(key === lastReportedFrame\) return;/, 'sent only when bg or text changed');
+  assert.match(fn, /window\.harness\.reportFrame\(bg, text\)/);
 });
 
 test('the cursor goes to end-of-line BEFORE Ctrl-U (Dexter r2 N1)', () => {

@@ -48,6 +48,9 @@ test('a Stop reads the turn\'s whole text from the transcript and swaps it into 
 test('a change is pushed as { type: chat }, and the transcript is read only after a SessionStart', () => {
   const fn = HOST.slice(HOST.indexOf('function noteChat(ev) {'), HOST.indexOf('function noteChat(ev) {') + 1800);
   assert.match(fn, /broadcastControl\(\{ type: 'chat', chat: chatFeed\.snapshot\(\) \}\)/);
+  // PR #295 Miguel I1: a hook event is sent as the frame the feed picks (a task change is a small chat-doing frame)
+  assert.match(fn, /const frame = chatFeed\.note\(ev\);\s+if \(frame\) broadcastControl\(frame\);/);
+  assert.doesNotMatch(fn, /chatFeed\.handle\(ev\)/);
   assert.match(fn, /if \(ev\.event !== 'SessionStart'\) return;/);
   assert.match(fn, /readTranscript\(file\)/);
   assert.match(fn, /\.catch\(/);

@@ -7,7 +7,8 @@
  *   create({ doc, els, copy, openLink, send, later }) -> { update(state), focusInput(), submit(), keepBottom(change) }
  *
  * `els` are the elements app/renderer.html already holds: { root, log, working, flip, form, input }.
- * `update({ messages, working, view: { show, note } })` repaints; `copy(text)` goes through the clipboard bridge,
+ * `update({ messages, working, doing, program, view: { show, note } })` repaints (`doing` and `program` pick the working line's task,
+ * workingLine below); `copy(text)` goes through the clipboard bridge,
  * `openLink(href)` opens a link in the person's browser, `send(text)` types the message into the CLI (the caller
  * puts it on the pty exactly like typing) and answers { ok }.
  *
@@ -24,6 +25,35 @@
 const markdown = () => (typeof module !== 'undefined' && module.exports ? require('./chat-blocks') : root.chatBlocks);
 const COPIED_MS = 1500;
 const STICK_PX = 40;           // within this of the bottom, new messages keep the view at the bottom
+const WORKING_HEAD = 'Claude is working';
+const WORKING_PLAIN = `${WORKING_HEAD}…`;
+
+// #206: the "Claude is working" line's text. The task is, in order: the CLI's own status (OSC 7501, app/program-status-display.js clean())
+// when it is `working` and says something; else the tool running now (host/chat-feed.js `doing`); else the plain line.
+// Never a guess: a value that is not a non-blank string is absent, so "undefined" or "null" can never reach the screen. A CLI status that
+// is known and not `working` (blocked on a dialog, idle after a denial or Esc) names no tool either (PR #295 Dexter 3, R5).
+// A lone surrogate (a status cut mid-character upstream, Dexter 5) is dropped, so no half character reaches the line.
+const LONE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+const oneLine = (s) => (typeof s === 'string' ? s.replace(LONE, '').replace(/\s+/g, ' ').trim() : '');
+// PR #295 Dexter r2 O1, MEASURED (verify/probe-osc-7501.js partC, claude-opus-5-6): the CLI's working msg is free text that can carry a
+// secret or be stale -- "Searching for <the Grep pattern>", "Running <the command>" for a Bash call with no description, the last call's
+// description for seconds after that call's PostToolUse, and on a turn that ran no tool, text about earlier work with a file path in it.
+// So the msg is shown ONLY when it is the description of the shown call running now (`doing` is "<Tool>: <description>", the
+// description cut to host/chat-feed.js DOING_MAX with a closing "…"); any other msg gives the plain line. A blank msg leaves `doing`.
+const describes = (said, doing) => {
+  const at = doing.indexOf(': ');
+  if (at < 0) return false;
+  const told = doing.slice(at + 2);
+  return told.endsWith('…') ? told.length > 1 && said.startsWith(told.slice(0, -1)) : said === told;
+};
+function workingLine({ program, doing } = {}) {
+  const known = !!program && typeof program === 'object';
+  if (known && program.state !== 'working') return WORKING_PLAIN;
+  const now = oneLine(doing);
+  const said = known ? oneLine(program.msg) : '';
+  const task = said ? (describes(said, now) ? said : '') : now;
+  return task ? `${WORKING_HEAD} · ${task}` : WORKING_PLAIN;
+}
 
 function create({ doc, els, copy, openLink, send, later = (fn, ms) => setTimeout(fn, ms) }) {
   const md = markdown();
@@ -150,6 +180,21 @@ function create({ doc, els, copy, openLink, send, later = (fn, ms) => setTimeout
     return box;
   }
 
+  // The working line is a live region (role="status"). Its head, "Claude is working", never changes, so a screen reader says it once per
+  // turn; the task after it is aria-hidden, so a new tool call is not read out each time (PR #295 Miguel L6). The tooltip holds the
+  // whole line, for what the ellipsis cuts.
+  let workingTail = null;
+  function paintWorking(line) {
+    if (!workingTail || workingTail.parentNode !== els.working) {
+      workingTail = el('span', 'chat-working-task');
+      workingTail.setAttribute('aria-hidden', 'true');
+      els.working.replaceChildren(doc.createTextNode(WORKING_HEAD), workingTail);
+    }
+    const tail = line.slice(WORKING_HEAD.length);
+    if (workingTail.textContent !== tail) workingTail.textContent = tail;
+    if (els.working.title !== line) els.working.title = line;
+  }
+
   const signature = (messages) => messages.map(m => `${m.id}:${m.text.length}`);
   const same = (a, b) => b !== null && a.length === b.length && a.every((x, i) => x === b[i]);
 
@@ -161,6 +206,7 @@ function create({ doc, els, copy, openLink, send, later = (fn, ms) => setTimeout
     els.flip.hidden = !view.note;
     els.flip.textContent = view.note || '';
     els.working.hidden = !(view.show === 'chat' && state && state.working === true);
+    if (!els.working.hidden) paintWorking(workingLine({ program: state.program, doing: state.doing }));
     const log = els.log;
     const sig = signature(messages);
     if (same(sig, shown)) {
@@ -201,9 +247,27 @@ function create({ doc, els, copy, openLink, send, later = (fn, ms) => setTimeout
     }
   }
 
+  // R8 (#191): the log has no scrollbar and the keyboard sits in the type box, so the box's PageUp / PageDown page the log, and with the
+  // box empty Ctrl+Home / Ctrl+End jump to the log's top / bottom (with text in it they keep moving the caret, as in any text box).
+  function scrollKey(ev) {
+    if (ev.isComposing || ev.altKey || ev.metaKey || ev.shiftKey) return false;
+    const log = els.log;
+    const page = Math.max(40, log.clientHeight - STICK_PX);
+    let to = null;
+    if (!ev.ctrlKey && ev.key === 'PageUp') to = log.scrollTop - page;
+    else if (!ev.ctrlKey && ev.key === 'PageDown') to = log.scrollTop + page;
+    else if (ev.ctrlKey && els.input.value === '' && ev.key === 'Home') to = 0;
+    else if (ev.ctrlKey && els.input.value === '' && ev.key === 'End') to = log.scrollHeight;
+    if (to === null) return false;
+    ev.preventDefault();
+    log.scrollTop = Math.max(0, to);
+    return true;
+  }
+
   els.form.addEventListener('submit', (ev) => { ev.preventDefault(); submit(); });
   els.input.addEventListener('input', () => { if (els.sendNote) { els.sendNote.textContent = ''; els.sendNote.hidden = true; } });
   els.input.addEventListener('keydown', (ev) => {
+    if (scrollKey(ev)) return;
     if (ev.key !== 'Enter' || ev.shiftKey || ev.isComposing) return;
     ev.preventDefault();
     submit();
@@ -221,7 +285,7 @@ function create({ doc, els, copy, openLink, send, later = (fn, ms) => setTimeout
   return { update, submit, keepBottom, focusInput: () => els.input.focus() };
 }
 
-const api = { create, COPIED_MS };
+const api = { create, workingLine, COPIED_MS, WORKING_PLAIN, WORKING_HEAD };
 if (typeof module !== 'undefined' && module.exports) module.exports = api;
 else root.chatDisplay = api;
 

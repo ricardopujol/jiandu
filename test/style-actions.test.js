@@ -12,12 +12,13 @@
  * Repo-scanning, so deliberately NOT in Stryker's command.
  */
 const test = require('node:test');
+const { rendererSource } = require('./renderer-source');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
 
 const read = (...p) => fs.readFileSync(path.join(__dirname, '..', ...p), 'utf8');
-const RENDERER = read('app', 'renderer.js');
+const RENDERER = rendererSource();
 const HOST = read('host', 'host.js');
 
 function sentActions() {
@@ -25,9 +26,8 @@ function sentActions() {
 }
 
 function handledActions() {
-  const start = HOST.indexOf("if (msg.type === 'style')");
-  assert.ok(start !== -1, "host.js must have a 'style' branch for this check to mean anything");
-  return new Set([...HOST.slice(start).matchAll(/msg\.action === '([a-z-]+)'/g)].map((m) => m[1]));
+  const handler = require('./host-controls').controlHandler('style');
+  return new Set([...handler.matchAll(/msg\.action === '([a-z-]+)'/g)].map((m) => m[1]));
 }
 
 test('every style action the renderer sends is handled by the host', () => {
@@ -59,14 +59,15 @@ test('M3: the Match button is re-enabled whatever happens to the request, even w
   const click = RENDERER.slice(RENDERER.indexOf("getElementById('style-match')"), RENDERER.indexOf("getElementById('style-bg-reset')"));
   assert.match(click, /match\.disabled = true;/);
   assert.match(click, /\} finally \{[\s\S]*?match\.disabled = false;[\s\S]*?\}/);
-  assert.match(RENDERER, /function sendStyle\(section, payload\) \{\s*try \{ ws\.send\([^\n]*\} catch \{/, 'sendStyle swallows a dead socket -- which is why the finally is needed');
+  assert.match(RENDERER, /function sendStyle\(section, payload\) \{\s*sendJson\(/, 'sendStyle swallows a dead socket -- which is why the finally is needed');
+  assert.match(RENDERER, /function sendJson\(obj\) \{\s*if \(!ws \|\| ws\.readyState !== WebSocket\.OPEN\) return false;\s*try \{ ws\.send\(JSON\.stringify\(obj\)\); return true; \} catch \{ return false; \}/);
 });
 
 test('M2: the Background section has a paused note, kept current by every playback change', () => {
   assert.match(RENDERER, /<div class="style-paused" id="style-bg-paused"\$\{pn \? '' : ' hidden'\}>/);
   const sync = RENDERER.slice(RENDERER.indexOf('function syncBackgroundPlayback()'));
   assert.match(sync.slice(0, sync.indexOf('\n}')), /showPausedNote\(\);/, 'every play-rule input updates the note');
-  assert.match(RENDERER, /function removeBackgroundVideo\(\) \{[\s\S]*?showPausedNote\(\);\s*\}/, 'no video, no note');
+  assert.match(RENDERER, /function removeBackgroundVideo\(\) \{[\s\S]*?showPausedNote\(\);\s*reportMoving\(\);\s*\}/, 'no video, no note (and Home is told: V6)');
   assert.match(RENDERER, /bgVideoEl \? bgMedia\.pausedNote\(backgroundPlaybackState\(\)\) : null/);
 });
 

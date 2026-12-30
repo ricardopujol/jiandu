@@ -3,7 +3,7 @@
  * The tab strip page's bridge (PR 2, worktree tabs). The strip is the window's
  * OWN page; the tabs' pages are separate views with app/preload.js.
  *
- * Twenty-eight members and no more (lean mode, #62, added four; the issue picker, #119, three; the kill switch's STOP ALL one; the Lanes menu and drag order, #139 + #141, two): nine ways to ask main for something and two ways
+ * Thirty-one members and no more (lean mode, #62, added four; the issue picker, #119, three; the kill switch's STOP ALL one; the Lanes menu and drag order, #139 + #141, two; focus mode's colour frame two pushes): nine ways to ask main for something and two ways
  * to hear what main pushes (the model, and the accent colour: a #rrggbb, or
  * null when the selected tab hasn't reported one), plus the indexing field's
  * five asks and two pushes (#66). Layout pass L2: minimise and
@@ -49,6 +49,16 @@ contextBridge.exposeInMainWorld('strip', {
     (_e, hex) => {
       try { fn(hex); } catch (err) { console.error('[preload-strip] accent listener threw', err); }
     }), () => ipcRenderer.removeAllListeners('strip-accent')),
+  // Focus mode's colour frame (documentation/DESIGN_FOCUS_COLOUR_FRAME.md): the selected tab's app and text colours
+  // (`{ bg, text }`, each a #rrggbb or null), and focus mode on or off, so the strip draws only the worktree tab row.
+  onFrame: (fn) => (ipcRenderer.removeAllListeners('strip-frame'), ipcRenderer.on('strip-frame',
+    (_e, colours) => {
+      try { fn(colours); } catch (err) { console.error('[preload-strip] frame listener threw', err); }
+    }), () => ipcRenderer.removeAllListeners('strip-frame')),
+  onFocusMode: (fn) => (ipcRenderer.removeAllListeners('focus-mode'), ipcRenderer.on('focus-mode',
+    (_e, on) => {
+      try { fn(on === true); } catch (err) { console.error('[preload-strip] focus-mode listener threw', err); }
+    }), () => ipcRenderer.removeAllListeners('focus-mode')),
   // Layout pass L2 (#28): a frameless window's own buttons. Not `close`, which
   // already means "close a tab". Close is today's window close: the sessions
   // keep running in their detached hosts.

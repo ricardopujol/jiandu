@@ -6,6 +6,7 @@
  * vm context with the scripts that precede them, the way the page loads them.
  */
 const test = require('node:test');
+const { rendererSource } = require('./renderer-source');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
@@ -14,7 +15,7 @@ const vm = require('vm');
 const APP = path.join(__dirname, '..', 'app');
 const read = (f) => fs.readFileSync(path.join(APP, f), 'utf8');
 const HTML = read('renderer.html');
-const RENDERER = read('renderer.js');
+const RENDERER = rendererSource();
 const SCRIPTS = ['paste-action.js', 'chat-blocks.js', 'chat-view-state.js', 'chat-display.js'];
 
 test('the page loads the chat scripts after paste-action.js and before renderer.js', () => {
@@ -52,6 +53,16 @@ test('the page holds every element the renderer wires', () => {
   }
   assert.match(HTML, /<div id="chat-view"[^>]*\bhidden\b/, 'hidden until the switch is on');
   assert.match(HTML, /<textarea id="chat-input"/, 'a textarea: model text never goes near it as HTML, and Shift+Enter is a new line');
+});
+
+// The look itself (widths, sides, no gutter, every scheme's colours, contrast) is measured in a real window by verify/probe-chat-view.js;
+// these only pin the wiring no probe step names (PR #295 Miguel L7: kept to the minimum).
+test('#208 #206: one scheme class on #chat-view, and the working line gets its task from the chat and the CLI\'s status', () => {
+  const cls = (HTML.match(/<div id="chat-view" class="([^"]*)"/) || [])[1];
+  assert.strictEqual(cls, 'bubbles-solid', 'R1 decided 2026-12-23: Ricardo picked "A" (Claude black, him white)');
+  for (const alt of ['bubbles-glass', 'bubbles-line']) assert.match(HTML, new RegExp(`#chat-view\\.${alt}\\s*\\{`), `${alt} stays a one-class alternative`);
+  assert.match(RENDERER, /doing: chatData\.doing, program: programRoot/);
+  assert.match(RENDERER, /msg\.type === 'chat-doing'/, 'the small task frame (PR #295 Miguel I1)');
 });
 
 test('the chat sits over the terminal, below the banners and the lock overlay, and never changes the terminal\'s size', () => {
@@ -93,7 +104,7 @@ test('Ctrl+wheel over the chat zooms its conversation, never the page or the ter
   assert.doesNotMatch(block, /term\.options|fit\.fit|sendResize/);
   // the zoom is the CSS variable the conversation reads, and a saved record (this window's or another's) goes through the saver
   assert.match(HTML, /#chat-log \{[^}]*zoom: var\(--chat-zoom, 1\);/);
-  const take = RENDERER.slice(RENDERER.indexOf('function takeFontSettings('), RENDERER.indexOf('function refreshFontSettings('));
+  const take = RENDERER.slice(RENDERER.indexOf('function takeFontSettings('), RENDERER.indexOf('const fontSetting = window.settingReader.create({'));
   assert.match(take, /applyChatZoom\(chatZoomSaver\.record\(fontSettings\.chatZoom\)\)/);
 });
 

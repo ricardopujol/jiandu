@@ -5,6 +5,7 @@
  * only a real window proves (verify/probe-lean.js does).
  */
 const test = require('node:test');
+const { rendererSource } = require('./renderer-source');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
@@ -14,7 +15,7 @@ const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/[^\n]*/gm, '');
 const MAIN = strip(mainProcessSource());
 const PRELOAD = strip(read('app/preload.js'));
-const RENDERER = strip(read('app/renderer.js'));
+const RENDERER = strip(rendererSource());
 const HTML = read('app/renderer.html');
 
 test('main registers the lean handlers for tab views and the strip, and pushes to both', () => {
@@ -74,7 +75,7 @@ test('the cooldown countdown runs on resume, through the shared step (Dexter F7)
 
 test('the host is told when the window is lean, and again after a reattach, so its summary job can wait (Dexter F5)', () => {
   assert.match(RENDERER, /leanSuspender\.register\('summary-job', \{ suspend: tellHostLean, resume: tellHostLean \}\)/);
-  assert.match(RENDERER, /JSON\.stringify\(\{ type: 'lean', on: leanOn \}\)/);
+  assert.match(RENDERER, /sendJson\(\{ type: 'lean', on: leanOn \}\)/);
   assert.match(RENDERER, /applyBedtime\(msg\.bedtime\);\s*if \(leanOn\) tellHostLean\(\);/);
 });
 
@@ -115,20 +116,21 @@ test('the terminal renderer swap and the background stills are registered pairs,
   assert.match(RENDERER, /lean: leanOn,/, 'the video play rule is fed lean');
 });
 
-test('applyBackground never sets a CSS background itself: the image goes through paintBackgroundImage (a first frame while lean) (Miguel S6)', () => {
-  const fn = RENDERER.slice(RENDERER.indexOf('function applyBackground('), RENDERER.indexOf('function clearBackgroundStill'));
+test('applyBackground never sets a CSS background itself: the image goes through paintBackgroundImage (Miguel S6)', () => {
+  const fn = RENDERER.slice(RENDERER.indexOf('function applyBackground('), RENDERER.indexOf('function paintBackgroundImage'));
   assert.ok(fn.length > 200, 'the slice found the function');
   assert.ok(!fn.includes('backgroundImage'), 'applyBackground does not touch backgroundImage');
   assert.match(fn, /paintBackgroundImage\(media\.url\)/);
-  assert.match(RENDERER, /leanDisplay\.mayAnimate\(url\)/);
 });
 
-test('the page keeps the terminal and the strip\'s marks: lean hides panels and chrome, never the terminal, the background or the theme', () => {
+test('the page keeps the terminal and the strip\'s marks: lean hides panels and chrome, never the terminal or the theme', () => {
   const rules = HTML.match(/body\.lean [^{]*\{[^}]*\}/g).join('\n');
   assert.match(rules, /body\.lean header/);
   assert.match(rules, /body\.lean \.zone/);
   assert.doesNotMatch(rules, /body\.lean #termwrap\s*\{[^}]*display:\s*none/);
-  assert.doesNotMatch(rules, /#bg\b/);
+  // #226 L1: the background IS changed while lean (the lean colour, no picture, no video), and only #bg's own rules do it
+  const bgRules = rules.split('\n').filter((r) => /#bg\b/.test(r));
+  assert.ok(bgRules.length >= 1 && bgRules.every((r) => /^body\.lean #bg(::after)?[ ,{]/.test(r)), bgRules.join(' | '));
   assert.match(HTML, /<script src="\.\/lean-display\.js"><\/script>/);
   assert.ok(HTML.indexOf('lean-display.js') < HTML.indexOf('src="./renderer.js"'));
 });
@@ -141,7 +143,8 @@ test('Dexter N1: the host is told about lean ONLY when its hello lists the type 
   assert.match(RENDERER, /hostControls = Array\.isArray\(msg\.controls\) \? msg\.controls : \[\]/);
   const lf = RENDERER.replace(/\r\n/g, '\n');
   const at = lf.indexOf('function tellHostLean()');
-  const fn = lf.slice(at, lf.indexOf('\n}\n', at) + 2);
+  const fnOf = (from) => lf.slice(from, lf.indexOf('\n}\n', from) + 2);
+  const fn = fnOf(at) + fnOf(lf.indexOf('function sendJson(obj) {'));   // it sends through the page's one sendJson
   const send = (hostControls, open) => {
     const sent = [];
     const ws = { readyState: 1, send: (d) => sent.push(d) };
@@ -158,27 +161,21 @@ test('Dexter N1: the host is told about lean ONLY when its hello lists the type 
   assert.ok(hello !== -1 && hello < RENDERER.indexOf('if (leanOn) tellHostLean();'));
 });
 
-test('Dexter N2: the still background is drawn into a real destination box sized by stillSize, not at a default size', () => {
-  assert.match(RENDERER, /leanDisplay\.stillSize\(img\.naturalWidth, img\.naturalHeight, window\.innerWidth, window\.innerHeight, /);
-  assert.match(RENDERER, /drawImage\(img, 0, 0, c\.width, c\.height\)/);
-});
-
-test('Ricardo\'s video rule: the video and image layers are fed leanHeld() (lean, and not focused-with-no-night), and focus and night changes re-decide it', () => {
-  assert.match(RENDERER, /lean: leanHeld\(\),/);
-  assert.match(RENDERER, /leanDisplay\.holdStill\(\{ lean: leanOn, focused: windowFocused, night: leanNight \}\)/);
-  assert.match(RENDERER, /bgImageHeld = leanHeld\(\) && leanDisplay\.mayAnimate\(url\)/);
-  assert.match(RENDERER, /if \(token !== bgStillToken \|\| !leanHeld\(\)\) return;/);
-  // a focus change re-decides, from main's own word
-  assert.match(RENDERER, /windowFocused = focused === true;\s*syncLeanMotion\(\);/);
-  // a night change with lean unchanged re-decides too
-  assert.match(RENDERER, /if \(on === leanOn\) \{ if \(nightChanged\) syncLeanMotion\(\); return; \}/);
-  assert.match(RENDERER, /leanSuspender\.register\('background', \{ suspend: syncLeanMotion, resume: syncLeanMotion \}\)/);
+test('#226 L1 (replaces the 2026-10-09 focused-and-no-night rule): the video is fed lean itself, and the image layer has no lean still', () => {
+  assert.match(RENDERER, /lean: leanOn,[^\n]*\n\s*\}/);
+  assert.doesNotMatch(RENDERER, /leanHeld|holdStill\(/);
+  // the image layer's still is the PAUSE's (#213 V4), never lean's: lean shows no picture at all
+  assert.match(RENDERER, /const imageHeldNow = \(\) => bgMedia\.holdsImage\(backgroundPlaybackState\(\), bgImageAnimated !== false\);/);
+  // lean on and off re-decide the video through the one registered pair
+  assert.match(RENDERER, /leanSuspender\.register\('background', \{ suspend: syncBackgroundPlayback, resume: syncBackgroundPlayback \}\)/);
+  // Miguel Y2: the old rule's focus and night re-checks are gone with it (they re-decided nothing)
+  assert.doesNotMatch(RENDERER, /leanNight|syncLeanMotion|nightChanged/);
 });
 
 test('the lean portraits strip stays still whatever the focus or night (the rule is for backgrounds)', () => {
   const faces = RENDERER.slice(RENDERER.indexOf('function paintLeanFaces'), RENDERER.indexOf('function applyLean'));
   assert.ok(faces.length > 100);
-  assert.doesNotMatch(faces, /leanHeld|windowFocused|leanNight/);
+  assert.doesNotMatch(faces, /windowFocused|leanNight/);
 });
 
 test('Dexter r3 #1: a crashed renderer drops its lean owner (night and faces) like a closed view does', () => {

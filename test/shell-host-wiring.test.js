@@ -23,14 +23,14 @@ test('host.js: a shell host takes no session lock', () => {
 
 test('host.js: the pty runs the picked shell with its (empty) arguments, not claude with claude\'s', () => {
   assert.match(HOST, /const SHELL_TARGET = SHELL \? pickShell\(process\.env\) : null;/);
-  assert.match(HOST, /const spawnPty = \(\) => pty\.spawn\(SHELL \? SHELL_TARGET\.bin : liveClaudeBin\(\), SHELL \? SHELL_TARGET\.args : claudeArgs\(\), \{/);     // #166: claudeArgs() is ARGS, plus --continue for a lane's main session (host/continue-flag.js)
+  assert.match(HOST, /const spawnPtyWith = \(env\) => pty\.spawn\(SHELL \? SHELL_TARGET\.bin : liveClaudeBin\(\), SHELL \? SHELL_TARGET\.args : claudeArgs\(\), \{/);     // #166: claudeArgs() is ARGS, plus --continue for a lane's main session (host/continue-flag.js)
 });
 
 test('host.js: a shell\'s environment goes through shellEnv and gets no provider, no mod token and no harness session marker', () => {
   // Since #74 F2 the env is built by host/pty-env.js: host.js hands it the kind and the parts, and its shell branch is pinned by
   // behaviour in test/pty-env.test.js (a shell tab gets shellEnv(base), the worktree's, no provider, no mod token, no marker).
-  const spawn = HOST.slice(HOST.indexOf('const spawnPty = () => pty.spawn('), HOST.indexOf('trackExit(term);'));
-  assert.match(spawn, /env: ptyEnv\(\{ kind: SHELL \? 'shell' : SIDE \? 'side' : 'branch', base: cleanEnv\(\), shellEnv, sessionEnv, providerEnv,/);
+  const spawn = HOST.slice(HOST.indexOf('const spawnPty = () => {'), HOST.indexOf('trackExit(term);'));
+  assert.match(spawn, /const env = ptyEnv\(\{ kind: SHELL \? 'shell' : SIDE \? 'side' : 'branch', base: cleanEnv\(\), shellEnv, sessionEnv, providerEnv,/);
   // The text pin on pty-env.js's shell branch lives in test/source-contracts.test.js (pty-env.js is a mutated module: PR #246 Y6).
 });
 
@@ -109,7 +109,7 @@ test('main.js: the probe driver clicks the strip alert\'s Stop button with a rea
 });
 
 test('host.js: a stop ends the shell host the way it ends any host: the pty tree by pid, then its identity file', () => {
-  const stop = HOST.slice(HOST.indexOf("if (msg.type === 'stop') {"), HOST.indexOf("if (msg.type === 'raise') {"));
+  const stop = require('./host-controls').controlHandler('stop');
   assert.match(stop, /shutdown\(\);\s*process\.exit\(0\);/);
   const down = HOST.slice(HOST.indexOf('function shutdown({ removeIdentity = true } = {}) {'), HOST.indexOf("process.on('SIGINT'"));
   assert.ok(down.includes('stopPty(term, { killChildTree })'), 'host/kill-tree.js by pid, proven by start time');

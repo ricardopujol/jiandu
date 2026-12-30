@@ -2,7 +2,7 @@
 /**
  * claude-custom :: Electron main  -- the app-wide half of the tab shell
  *
- * One Electron process per install (single-instance PR 3), any number of project windows (PR 2). A launch first runs the APP LOCK
+ * One Electron process per install, any number of project windows. A launch first runs the APP LOCK
  * (host/app-claim.js over `<state>\app.json` and the app pipe; on/off and where is host/app-lock-config.js, NOT Electron's
  * requestSingleInstanceLock, which is per user-data folder and would hand a test build's launch to the daily app): a running Jiandu of this
  * install gets the folder and this launch ends; else this process becomes it. Every open (that handoff, the tray, the ▾ menu, the probe
@@ -18,7 +18,7 @@
  * naming "the" window), the UI store, the tray (it sums and lists every window), the Resources service and sampler (over every window),
  * the per-project records (secrets, layout: app/project-records.js) and units (lean, indexing overlay), startProject (open a project in
  * this process), the launch order in whenReady and the quit handlers. The decisions themselves are pure and tested elsewhere
- * (host/tab-lifecycle.js, app/tab-model.js, app/tab-shell.js).
+ * (host/tab-lifecycle.js, app/tab-model.js, app/tab-shell.js). The headless-verification code is app/main-probes.js.
  */
 
 const { app, BrowserWindow, WebContentsView, Menu, Notification, Tray, clipboard, dialog, ipcMain, nativeImage, safeStorage, session, shell, powerMonitor, webContents } = require('electron');
@@ -29,26 +29,34 @@ const { createPushers } = require('./push-targets');
 const { createBusyGate } = require('./busy-gate');
 const { createSeenGate } = require('./seen-gate');
 const { createAppApi, startProbeServer } = require('./probe-driver');
+// The headless-verification code: the screenshot capture, the vault probe, Jiandu Home's probe reach.
+const { capture, stripFileFor, startVaultProbe, homeProbeApi } = require('./main-probes');
 const { createProjectLifecycle } = require('./project-lifecycle');
 const { anyWindowHidden, needsYouKeys, windowlessItems, hidesOnClose, startsHidden } = require('./tray-model');
 const { createHomeWindow } = require('./home-window');
 const { createHomeController, windowFacts, sessionFacts } = require('./home-controller');
-const { createProjectRecords } = require('./project-records');
+const { createWorktreeCleanup, cleanupProjects, cleanupSessions, sessionTabsOf, recentsForIdle, cleanupFence, keepOnly } = require('./worktree-cleanup');
+const { IDLE_SPIKE_MS } = require('./worktree-cleanup-model');
+const { listProjectWorktrees, readWorktreeFacts, strictKeyOf } = require('../host/worktree-facts');
+const { createOps, scriptsDir } = require('../host/worktree-ops');
+const { createProjectRecords, secretsMaker, layoutStoreMaker } = require('./project-records');
 const { armQuitWatchdog } = require('./quit-watchdog');
 const { createQuitLog, wireQuitLog, markWillQuitEnd } = require('./quit-log');
 // BACKLOG #74 A: the quit's timeline, only when CLAUDE_CUSTOM_QUIT_LOG names a file (verify/probe-quit-linger.js); a no-op otherwise.
 const QUIT_LOG_FILE = process.env.CLAUDE_CUSTOM_QUIT_LOG || null;
 const quitMark = createQuitLog(QUIT_LOG_FILE);
 if (QUIT_LOG_FILE) wireQuitLog(app, quitMark);
-const { createVault } = require('./secret-vault');
-const { createSecretService } = require('./secret-service');
 const { registerClipboardHandlers } = require('./clipboard-bridge');
 const { registerFavouriteHandlers } = require('./favourites-bridge');
+const {
+  catalogDir, createModelOffer, registerModelOfferHandlers, watchModelOffer, OFFER_KEY: MODEL_OFFER_KEY,
+} = require('./model-offer-bridge');
 const { registerAvatarHandlers, watchImagesEnabled, AVATAR_KEY } = require('./avatar-bridge');
 const { registerLayoutHandlers, watchLayout, LAYOUT_KEY, TREE_NAMES, PRESET_NAMES } = require('./layout-bridge');
 const { registerFontHandlers, FONT_NAMES, uiFontScript, readFontSettings } = require('./fonts-bridge');
 const { registerChromeHandlers, watchChromeSettings, CHROME_KEY } = require('./window-chrome-bridge');
 const { registerPlaybackHandlers } = require('./playback-bridge');
+const { createVideoPause } = require('./video-pause');
 const { registerLeanHandlers, createLeanUnit, PUSH_CHANNEL: LEAN_PUSH, FACES_PUSH: LEAN_FACES_PUSH } = require('./lean-bridge');
 const { createLean, unionDismissed } = require('./lean-state');
 const { NO_PORT_ERROR } = require('./tab-shell');
@@ -57,8 +65,6 @@ const path = require('path');
 const { projectLabel } = require('../host/project-path');
 
 const { readIdentity, defaultIsAlive } = require('../host/host-identity');
-const { lookDir, lookDirState, ensureLookDir } = require('../host/style');
-const { createProjectLayoutStore } = require('./project-layout-store');
 const { startTimes, patientStartTimes, createSelfStartTime, retryExec: procRetryExec, isAlive: isPidAlive } = require('../host/proc-start');
 const { readOpenPrs, parseOpenPrs } = require('../host/open-prs');
 const { readSeams, fixtureReader } = require('../host/probe-seams');
@@ -136,13 +142,15 @@ const { createResourcesService, parseWarnAt } = require('./resources-service');
 const { createChipStore, watchChip, KEY: CHIP_KEY } = require('../host/chip-store');
 const { createHomeRecord } = require('./home-record');
 const { createHomePaths } = require('./home-paths');
+const { createHomeLooks, readLooksOffThread } = require('./home-look');
+const { REGISTRY_DIR } = require('../host/registry-dir');
 const { createScoreStore } = require('../host/game-scores');
 const { listDeps, hostStopDeps } = require('../host/stop-deps');
 const { stopHost } = require('../host/stop-holder');
 const { createHomeActions } = require('./home-actions');
 // The tray icon (BACKLOG #119 A8): the needs-you count, show/hide, start minimised, minimise on close.
 const { createTrayController } = require('./tray-controller');
-const { createSharedRead } = require('./shared-read');
+const { createSharedRead } = require('../host/shared-read');
 const { renderTrayIcon } = require('./tray-icon');
 const { readTraySettings, writeTraySetting, registerTrayHandlers } = require('./tray-settings');
 // The indexing assistant (#66): a field in the strip; Enter appends the note verbatim to the selected project's backlog
@@ -170,15 +178,20 @@ const gameScores = createScoreStore(uiStore);   // #41: the wait games' bests, i
 // and never a UNC or \\?\ path at all. Cleared when the controller's source lists change.
 const homePaths = createHomePaths({ projectOf, exists: (p) => fs.existsSync(p) });
 const homeRecord = createHomeRecord({ store: uiStore, projectOf: homePaths.projectOf, log: (l) => console.log(l) });
+// 2026-12-19 D1, D2: each Home card in its project's colours and still picture (app/home-look.js), read where the project window reads
+// them, over the registry the hosts read (host/registry-dir.js, PR #289 Miguel S2). Read in a worker, never on main (Dexter 5: an
+// offline mapped drive stalls the worker, not the windows); a look that lands asks Home for a sync. Not cleared with the disk facts:
+// a look does not depend on the sessions (Miguel S7). A UNC or \\?\ root is never read (app/home-paths.js isRemote).
+const homeLooks = createHomeLooks({
+  readMany: (items, opts) => readLooksOffThread(items, { ...opts, registryDir: REGISTRY_DIR }),
+  onChange: () => { if (homeWindow.isOpen()) homeController.syncSoon(); },
+});
 const readDim = () => sanitizeDim((uiStore.read(UI_KEY, {}) || {}).unfocusedDim);
 
-// An explicit CLAUDE_CUSTOM_PORT is honoured exactly and never stepped: someone
-// who names a port means that port, and quietly moving them to another one would
-// be the same class of silent substitution this whole change removes.
-// PARSED STRICTLY. Dexter F10: `Number(x) || null` turns CLAUDE_CUSTOM_PORT=7742x
-// into NaN into null, and the port is then DERIVED with no message -- which is
-// the silent substitution the comment above says this whole change removes.
-// `=0` was swallowed the same way and `=0x1e1a` was accepted as 7706.
+// An explicit CLAUDE_CUSTOM_PORT is honoured exactly and never stepped: someone who names a port means that port, and quietly
+// moving them to another one is a silent substitution.
+// PARSED STRICTLY: anything but a whole number in 1-65535 (`7742x`, `0`, `0x1e1a`) is refused with a message, never read as
+// "no port" and then derived.
 function explicitPort() {
   const raw = process.env.CLAUDE_CUSTOM_PORT;
   if (raw === undefined || raw === '') return null;
@@ -321,6 +334,8 @@ function viewOwner(sender) { return registry.viewOwner(sender); }
 function forEachProject(fn) { registry.forEach(fn); }
 const fromStrip = (event) => stripOwner(event) !== null;
 const isTabView = (sender) => viewOwner(sender) !== null;
+// Which tab sent this, or null. The isTabView gate comes first and stays: it is the trust boundary (test/tab-ipc-trust.test.js).
+const tabOf = (sender) => (isTabView(sender) ? viewOwner(sender).tabShell.tabForSender(sender) : null);
 // Holds each OS toast until it's clicked or closed, so its click can't be lost to garbage collection (#145).
 const toasts = createToastHolder({
   Notification,
@@ -417,7 +432,7 @@ function listBackground() {
 // The sessions with no window: ONE list for the process, with the tab ports of every window (a tab of any window is not "windowless").
 // fix/tray-menu-speed: the list costs two powershell.exe runs in sequence (7.7-9.2 s measured on Raider, 2026-11-28; #240 adds a third, in
 // parallel with the second, only while a live pid's start is unreadable), so it is read ONCE for the
-// process (app/shared-read.js): the tray and Home's cards share a read in flight, and the tray's menu opens from the last one that landed.
+// process (host/shared-read.js): the tray and Home's cards share a read in flight, and the tray's menu opens from the last one that landed.
 const sharedBackground = createSharedRead({ read: () => listBackground() });
 // `opts`: { fresh: true } for an ask made after a Stop, so it never gets a read that started before it (PR #267 Dexter 1, Miguel Y1).
 async function appBackgroundModel(opts) { return backgroundModelOf(await sharedBackground.refresh(opts)); }
@@ -494,7 +509,7 @@ const homeWindow = createHomeWindow({
 // The sessions with no window, as host rows: ONE read for the cards' counts and for Stop's choice (app/home-actions.js selectRows).
 // O1: the same read's every running host too (with a window or not), so a card held after its window closed knows when its sessions
 // ended; and what the read is unsure of, so an OS timeout changes no card's place (app/home-controller.js sessionFacts, PR #269
-// Dexter 1). On the process's ONE shared read (app/shared-read.js, PR #267): `opts.fresh`, a read that starts after this ask.
+// Dexter 1). On the process's ONE shared read (host/shared-read.js, PR #267): `opts.fresh`, a read that starts after this ask.
 async function homeSessionRows(opts) { return sessionFacts(await sharedBackground.refresh(opts), backgroundModelOf, windowlessItems); }
 const homeActions = createHomeActions({
   // the raw list (with `verified`), then the same menu model and windowless filter the cards count through
@@ -509,8 +524,49 @@ const homeActions = createHomeActions({
   registry,
   log: (l) => console.log(l),
 });
+// W-PR2 (documentation/DESIGN_HOME_OPEN_AND_CLEANUP.md W1-W5): finished worktrees leave the disk by themselves, blocked ones are listed
+// on their card, idle spikes are offered Remove / Keep (app/worktree-cleanup.js; its model app/worktree-cleanup-model.js). It refers
+// to homeController only inside callbacks, so either may be made first.
+const cleanupOps = createOps({ dir: scriptsDir(process.env) });
+const CLEANUP_KEY = 'homeCleanup';
+const worktreeCleanup = createWorktreeCleanup({
+  projects: () => cleanupProjects(homeRecord.readFresh(), homePaths.projectOf, normPath),
+  list: (container) => listProjectWorktrees(container),
+  facts: (row, dev) => readWorktreeFacts({ path: row.path, branch: row.branch, dev }),
+  sessions: async () => cleanupSessions(await sharedBackground.refresh({ fresh: true }).catch(() => null), sessionTabsOf(registry.list().map((p) => (p.tabShell ? p.tabShell.snapshot() : null)))),
+  recents: () => recentsForIdle(homeController.recentsNow(), HOME_RECENTS, Date.now(), IDLE_SPIKE_MS),
+  keep: () => { const v = uiStore.read(CLEANUP_KEY, {}); return v && typeof v.keptSpikes === 'object' && v.keptSpikes ? v.keptSpikes : {}; },
+  setKeep: (k, at) => uiStore.update(CLEANUP_KEY, {}, (prev) => {
+    const p = prev && typeof prev === 'object' ? prev : {};
+    return { ...p, keptSpikes: { ...(p.keptSpikes && typeof p.keptSpikes === 'object' ? p.keptSpikes : {}), [k]: at } };
+  }),
+  remove: (p, o) => cleanupOps.remove({ path: p, precheck: o && o.precheck }),
+  removeSpike: (o) => cleanupOps.removeSpike({ path: o.path, branch: o.branch, precheck: o.precheck }),
+  // the kept spikes are trimmed to those that still exist (PR #270 Miguel G5)
+  // the folders that hold the running app are never removed (PR #270 Dexter N3)
+  ownFolders: () => [app.getAppPath(), __dirname, path.dirname(process.execPath)],
+  pruneKeep: (keys, containers) => uiStore.update(CLEANUP_KEY, {}, (prev) => ({ ...(prev && typeof prev === 'object' ? prev : {}), keptSpikes: keepOnly(prev && prev.keptSpikes, keys, containers) })),
+  // a run with ANY probe or headless switch may clean nothing outside the temp folder: never one of Ricardo's real worktrees
+  // (app/worktree-cleanup.js cleanupFence, PR #270 Dexter 12)
+  allowed: cleanupFence(process.env, os.tmpdir(), normPath),
+  now: () => Date.now(), keyOf: normPath, matchKeyOf: (p) => strictKeyOf(p),
+  log: (l) => console.log(l),
+  onChange: () => { if (homeWindow.isOpen()) homeController.syncSoon(); },
+});
+// #213 (documentation/DESIGN_ROUND_2026-12-22.md Lane 3): "Pause video backgrounds in every window", set only from Home's Machine tab.
+// ONE state for the app's life and never saved (V3: every start plays videos). A change goes to every project window on the playback
+// push (each video background holds its first frame); a window opened later reads it at its page's first ask. Home is not pushed
+// from here: the only setter is Home's own ask, and the controller publishes once after it (Miguel G2: this pushed it twice).
+const videoPause = createVideoPause({
+  onChange: () => {
+    if (playback) playback.recheck();
+  },
+});
 const homeController = createHomeController({
   record: homeRecord,
+  cleanup: worktreeCleanup,
+  machine: { videosPaused: () => videoPause.get(), setVideosPaused: (on) => videoPause.set(on),
+    movingWindows: () => (playback ? playback.movingWindows() : null) },
   readRecents: () => readRecentsOffThread({ projectsDir: readSeams(process.env).projectsDir || undefined, limit: HOME_RECENTS }),
   // each LIVE project window's tabs, needs and lanes (app/home-controller.js windowFacts; a dead registered window is closed: Dexter 8)
   windows: () => windowFacts(registry.list(), needsYouKeys),
@@ -518,6 +574,7 @@ const homeController = createHomeController({
   windowless: ({ force } = {}) => homeSessionRows({ fresh: force === true }),
   projectOf: homePaths.projectOf, exists: homePaths.exists, keyOf: normPath, labelOf: (root) => projectLabel(root),
   push: (payload) => homeWindow.send(payload),
+  lookOf: (card) => homeLooks.of(card.key, card.root),
   onSourcesChanged: () => homePaths.clear(),
   visible: () => homeWindow.isOpen() && homeWindow.isVisible(),
   effects: {
@@ -549,7 +606,10 @@ const homeController = createHomeController({
 // (forced: a show is when a person looks, so the cached disk facts go too).
 function showHome({ hidden = false } = {}) {
   homeWindow.show({ hidden });
-  homeController.refresh({ force: true }).catch(() => {});
+  // W-PR2: the Removed lines last until Home is shown again (design §3 default); the scan runs once the forced refresh has landed,
+  // so its idle offers use recents read now (PR #270 Miguel Y3)
+  worktreeCleanup.clearRemoved();
+  homeController.refresh({ force: true }).catch(() => {}).then(() => worktreeCleanup.scan()).catch(() => {});
 }
 function registerHomeIpc() {
   ipcMain.on('home:ready', (e) => { if (homeWindow.isSender(e.sender)) homeWindow.send(homeController.model()); });
@@ -565,70 +625,10 @@ function registerHomeIpc() {
   setInterval(() => { if (homeWindow.isVisible()) homeController.refresh().catch(() => {}); }, 30_000).unref();
 }
 
-
-  // The secret store lives HERE, in main. Not in the host: the host owns the
-  // pty, so keeping secrets out of it means no wiring mistake can put one into
-  // the session. Not in the renderer: the window would then hold the file and
-  // every value in it.
-function makeProjectSecrets(p) {
-  const { stateRoot: STATE_ROOT, root: PROJECT_ROOT, launchCwd: LAUNCH_CWD } = p;
-  return createSecretService({
-    // The project's STATE root: secrets are scoped to the project (every tab
-    // shares them) unless explicitly shared; the vault file itself is
-    // per-INSTALL, which is why the scope has to be enforced rather than implied
-    // by where the file lives. NEW entries go under it.
-    project: STATE_ROOT,
-    // ...and entries saved earlier stay visible: under the project root (the
-    // container path, before the 2026-09-28 layout move) or the folder this
-    // window was launched on. Visibility only; `add` still gets ONE path.
-    scopes: [PROJECT_ROOT, LAUNCH_CWD].filter((p) => !samePath(p, STATE_ROOT)),
-    // DELIBERATELY NOT WRAPPED IN try/catch, and that rests on an invariant:
-    // `createVault` CONSTRUCTS FOR ANY BYTES ON DISK, reporting the vault as
-    // healthy or damaged rather than throwing.
-    //
-    // Miguel asked for this line, and the history is why. When `load()` threw on
-    // a malformed lock record, this call took the whole window down with it --
-    // no panel, no damage message, no melt button (Dexter G3). Wrapping it here
-    // would have been worse: a window whose vault panel is silently dead is the
-    // class this repo has already paid for four times (careerDisplay,
-    // quotaDisplay, isPanelToggle, `.vault-row`). So the throw was removed
-    // instead of the crash being caught.
-    //
-    // The invariant is pinned as a RULE, not by example, in
-    // test/vault-damaged-path.test.js -- eighteen adversarial byte shapes
-    // including a UTF-8 BOM. If you add a throw to `load()`, that test fails and
-    // this comment is what it means.
-    vault: createVault({
-      file: path.join(__dirname, '..', '.harness', 'secrets.enc'),
-      crypto: safeStorage,
-    }),
-    clipboard: {
-      writeText: (t) => clipboard.writeText(t),
-      readText: () => clipboard.readText(),
-      clear: () => clipboard.writeText(''),
-    },
-  });
-}
-
-// The dock layout (layout pass L1, see layout-bridge.js). A tab's OWN layout is its host's business, not main's.
-// BACKLOG #211: the layout is each PROJECT's own, in its `.claude-custom` folder, so another project's window is never moved by this one; the
-// install-wide file only seeds a project that has none yet. Presets stay install-wide (registerIpc).
-function makeProjectLayoutStore(p) {
-  const STATE_ROOT = p.stateRoot;
-  return createProjectLayoutStore({
-    project: createStore({ dir: lookDir(STATE_ROOT) }), fallback: uiStore,
-    usable: () => lookDirState(STATE_ROOT, fs) !== 'foreign', log: (...a) => console.warn(...a),
-    prepare: () => {
-      if (lookDirState(STATE_ROOT, fs) === 'foreign') throw new Error('.claude-custom is a link to somewhere else');
-      ensureLookDir(STATE_ROOT, fs);
-    },
-  });
-}
-
 // Each project window's secrets, layout store and layout watchers (app/project-records.js). Made when a window is.
 const projectRecords = createProjectRecords({
-  makeSecrets: makeProjectSecrets,
-  makeLayoutStore: makeProjectLayoutStore,
+  makeSecrets: secretsMaker({ vaultFile: path.join(__dirname, '..', '.harness', 'secrets.enc'), crypto: safeStorage, clipboard }),
+  makeLayoutStore: layoutStoreMaker({ fallback: uiStore }),
   pushToProject,
   log: (...a) => console.log(...a),
   // Other project windows are other mains sharing the store files: follow their change, live. The pair stays for older windows.
@@ -853,10 +853,21 @@ function registerIpc() {
     if (!isTabView(e.sender) || !viewOwner(e.sender).stripAccent.report(e.sender, hex)) return;   // only a #rrggbb is kept
     viewOwner(e.sender).pushStripAccent();
   });
+  // The look's app and text colours, for focus mode's tab row (DESIGN_FOCUS_COLOUR_FRAME C3/C12): each a #rrggbb, kept
+  // per tab page like the accent; pushed when either one changed. A null (the look has no such colour) clears that tab's, so the
+  // row goes back to the strip's own colour, never a previous look's (Miguel G1). Anything else that is not a #rrggbb is ignored.
+  ipcMain.on('tab:frame', (e, bg, text) => {
+    if (!isTabView(e.sender)) return;
+    const owner = viewOwner(e.sender);
+    const take = (store, v) => (v === null ? store.forget(e.sender) : store.report(e.sender, v));
+    const keptBg = take(owner.stripFrameBg, bg);
+    const keptText = take(owner.stripFrameText, text);
+    if (keptBg || keptText) owner.pushStripAccent();
+  });
   ipcMain.on('tab:close', (e) => {
-    const owner = isTabView(e.sender) ? viewOwner(e.sender) : null;
-    const tab = owner ? owner.tabShell.tabForSender(e.sender) : null;
+    const tab = tabOf(e.sender);
     if (!tab) return;
+    const owner = viewOwner(e.sender);
     if (owner.mode === 'single') { if (owner.win && !owner.win.isDestroyed()) owner.win.close(); return; }
     if (!tab.isDev) owner.closeTabFlow(tab.key);
   });
@@ -890,7 +901,7 @@ function registerIpc() {
   // default browser, no prompt -- only what openInBrowser accepts.
   ipcMain.handle('tab:openExternal', (e, url) => {
     if (!isTabView(e.sender)) return false;
-    const tab = viewOwner(e.sender).tabShell.tabForSender(e.sender);
+    const tab = tabOf(e.sender);
     return openInBrowser(url, tab ? tab.key : 'a tab');
   });
   // A local path in a tab's terminal (#37). Main resolves it against THAT
@@ -898,13 +909,11 @@ function registerIpc() {
   // (app/file-link.js); the page only asks. The click asks again, and main
   // decides again: the file can change between hover and click.
   ipcMain.handle('tab:checkPaths', (e, lists) => {
-    if (!isTabView(e.sender)) return [];
-    const tab = viewOwner(e.sender).tabShell.tabForSender(e.sender);
+    const tab = tabOf(e.sender);
     return tab ? fileLink.check(lists, tab.cwd, fileFs) : [];
   });
   ipcMain.handle('tab:openPath', (e, p) => {
-    if (!isTabView(e.sender)) return { ok: false, why: 'refused' };
-    const tab = viewOwner(e.sender).tabShell.tabForSender(e.sender);
+    const tab = tabOf(e.sender);
     if (!tab) return { ok: false, why: 'refused' };
     // Quoted: a path with a newline in it can't forge a log line (PR #92 Miguel S3).
     console.log(`[main] ${tab.key}: file link ${JSON.stringify(String(p).slice(0, 200))}`);
@@ -913,14 +922,13 @@ function registerIpc() {
   // The code reader's unsaved file, or null (#50): kept per tab for the close questions (app/reader-unsaved.js).
   // Only a tab view reports (a single-session window has none, so its reader isn't tracked).
   ipcMain.on('tab:readerDirty', (e, p) => {
-    const owner = isTabView(e.sender) ? viewOwner(e.sender) : null;
-    const tab = owner ? owner.tabShell.tabForSender(e.sender) : null;
-    if (tab) owner.readerUnsaved.report(tab.key, p);
+    const tab = tabOf(e.sender);
+    if (tab) viewOwner(e.sender).readerUnsaved.report(tab.key, p);
   });
   // The Files tab (#45): Show in Explorer and drag-out. Main resolves the path against THAT tab's own
   // worktree and re-runs the realpath guard; the page only names a path relative to it.
   ipcMain.handle('tab:repoReveal', (e, rel) => {
-    const tab = isTabView(e.sender) ? viewOwner(e.sender).tabShell.tabForSender(e.sender) : null;
+    const tab = tabOf(e.sender);
     return tab ? repoActions.reveal(tab.cwd, rel) : { ok: false, why: 'refused' };
   });
   // Drag-out is two steps (PR #95 Miguel M2): the page asks main to PREPARE a file when the pointer reaches its
@@ -928,16 +936,16 @@ function registerIpc() {
   // tick, with nothing awaited between the gesture and the OS drag. `sendSync`: the reply (and any refusal)
   // comes back in the gesture too.
   ipcMain.handle('tab:repoDragPrepare', (e, rel) => {
-    const tab = isTabView(e.sender) ? viewOwner(e.sender).tabShell.tabForSender(e.sender) : null;
+    const tab = tabOf(e.sender);
     return tab ? repoActions.prepare(tab.cwd, rel) : { ok: false, why: 'refused' };
   });
   ipcMain.on('tab:repoDragStart', (e, rel) => {
-    const tab = isTabView(e.sender) ? viewOwner(e.sender).tabShell.tabForSender(e.sender) : null;
+    const tab = tabOf(e.sender);
     e.returnValue = tab ? repoActions.dragNow(tab.cwd, rel, (o) => e.sender.startDrag(o)) : { ok: false, why: 'refused' };
   });
   // The async fallback for a file that was not prepared yet: it checks first, then starts.
   ipcMain.handle('tab:repoDrag', (e, rel) => {
-    const tab = isTabView(e.sender) ? viewOwner(e.sender).tabShell.tabForSender(e.sender) : null;
+    const tab = tabOf(e.sender);
     return tab ? repoActions.drag(tab.cwd, rel, (o) => e.sender.startDrag(o)) : { ok: false, why: 'refused' };
   });
   // The receiving side of a host `raise`: select that tab and come forward.
@@ -952,9 +960,7 @@ function registerIpc() {
   ipcMain.on('attention', (event, surfaces) => {
     if (!isTabView(event.sender) || !surfaces) return;
     const owner = viewOwner(event.sender);
-    // Logged even when nothing is shown. "Suppressed because you are looking at
-    // it" and "never arrived" are the same silence otherwise, and telling those
-    // two apart is what took two wrong diagnoses to learn.
+    // Logged even when nothing is shown: "suppressed because you are looking at it" and "never arrived" are the same silence otherwise.
     if (!surfaces.toast) console.log(`[main] attention: suppressed (focused=${owner.focused})`);
     if (surfaces.toast && Notification.isSupported()) {
       // The click goes to the tab that raised it, and to the window; the holder keeps the toast alive until then.
@@ -987,11 +993,8 @@ function registerIpc() {
 
   // The lock. Same `fromWindow` gate as everything above it: a handler that
   // answers anyone is not a boundary.
-  // `hasKey: true` as well as `locked: true`, and `count: null`. An unauthorized
-  // sender must get the shape that draws as LOCKED and reveals nothing --
-  // `hasKey: false` with `locked: true` was already safe, but it says "locked
-  // vault with no key", which is not a state that exists. Now this default and
-  // the service's (secret-service.js, Dexter F6 / Miguel A2) are the same object.
+  // An unauthorized sender gets the shape that draws as LOCKED and reveals nothing: `hasKey: true, locked: true, count: null`
+  // ("locked with no key" is not a state that exists), the same default as the service's own (app/secret-service.js).
   ipcMain.handle('secrets:lockState', (e) => {
     const s = secretsFor(e);
     return s !== null ? s.lockState() : { hasKey: true, locked: true, count: null };
@@ -1009,6 +1012,14 @@ function registerIpc() {
   // Claude choice, persisted GLOBALLY next to look-global -- see
   // favourites-bridge.js's header for why main owns this store directly.
   registerFavouriteHandlers({ ipcMain, store: uiStore, isSender: isTabView });
+
+  // The model menu's real names and the new-model offer (DESIGN_MODEL_OFFER.md): the CLI's own catalogue file, read
+  // at launch, on every menu open (the page asks) and on a change; Not now kept install-wide next to the favourites.
+  const modelCatalogDir = catalogDir({ env: process.env });
+  const modelOffer = createModelOffer({ store: uiStore, dir: modelCatalogDir, env: process.env, log: (l) => console.log(l) });
+  registerModelOfferHandlers({ ipcMain, offer: modelOffer, isSender: isTabView, send: pushToAll });
+  const stopModelOfferWatch = watchModelOffer({ dir: modelCatalogDir, storeFile: uiStore.pathOf(MODEL_OFFER_KEY), offer: modelOffer, send: pushToAll });
+  app.on('will-quit', () => { stopModelOfferWatch(); });
 
   // Agent pictures (BACKLOG C #13, #18): the file picker for a portrait and the
   // install-wide "show agent images" toggle, persisted GLOBALLY next to
@@ -1036,7 +1047,11 @@ function registerIpc() {
 
   // Backlog #34: the background video plays only while the window is on screen and on mains.
   // Main reports the facts only it knows (minimised, hidden, on battery); the page decides. One registration; each window is watched.
-  playback = registerPlaybackHandlers({ ipcMain, powerMonitor, isSender: isTabView, winOf: (sender) => { const p = viewOwner(sender); return p ? p.win : null; } });
+  // #213 V2: main's video pause rides on the same push (app/video-pause.js). V6: each page reports whether it shows a moving background;
+  // a change in how many windows do is pushed to Home, whose Machine tab counts them.
+  playback = registerPlaybackHandlers({ ipcMain, powerMonitor, isSender: isTabView, winOf: (sender) => { const p = viewOwner(sender); return p ? p.win : null; },
+    onMovingChange: () => { if (homeWindow.isOpen()) homeController.syncSoon(); },
+    videosPaused: () => videoPause.get() });
   registry.forEach(watchPlayback);      // a window made before this ran (every later one is watched from its onWindowCreated)
 
   // Lean mode (BACKLOG #62): each window's own state, told to that window's tab pages and strip (app/lean-bridge.js createLeanUnit, made
@@ -1098,69 +1113,11 @@ function registerIpc() {
     return dim;
   });
 
-  // Headless verification of the secret store. The unit tests inject a fake
-  // cipher, so they say nothing about whether DPAPI actually works here; this
-  // exercises the real safeStorage and the real OS clipboard. It prints only
-  // BOOLEANS -- never the secret, which would defeat the thing being tested.
+  // Headless verification of the secret store (app/main-probes.js startVaultProbe): the launch window's service is read when it fires.
   if (process.env.CLAUDE_CUSTOM_VAULT_PROBE) {
-    const value = process.env.CLAUDE_CUSTOM_VAULT_PROBE;
-    setTimeout(() => {
-      // Read now, not at registration: registerIpc runs before startProject makes the launch window's record (PR #256 Miguel B2).
-      const secrets = projectRecords.secretsOf(launchWindow);     // the launch window's service (null before it exists)
-      if (secrets === null) { console.log('[vault-probe] no secret service for the launch window'); return; }
-      console.log('[vault-probe] available:', secrets.available());
-      const added = secrets.add({ label: 'probe entry', secret: value });
-      console.log('[vault-probe] stored:', added.ok, added.error || '');
-      const listed = secrets.list();
-      console.log('[vault-probe] listed:', listed.length);
-      console.log('[vault-probe] list-leaks:', JSON.stringify(listed).includes(value));
-      if (added.ok) {
-        const shown = secrets.reveal(added.entry.id);
-        console.log('[vault-probe] revealed-matches:', shown.ok && shown.secret === value);
-        secrets.copy(added.entry.id);
-        console.log('[vault-probe] clipboard-matches:', clipboard.readText() === value);
-        // Deliberately NOT removed. The probe's strongest assertion is that the
-        // file holds no plaintext, and deleting the entry first made that
-        // assertion pass against an empty 25-byte vault -- vacuously true.
-        console.log('[vault-probe] left-on-disk: true');
-      }
-    }, 2500);
+    startVaultProbe({ value: process.env.CLAUDE_CUSTOM_VAULT_PROBE, secretsOf: () => projectRecords.secretsOf(launchWindow), readClipboard: () => clipboard.readText() });
   }
 }
-
-// --- headless verification ---------------------------------------------------------
-
-async function capture(wc, file) {
-  // RETRIED. capturePage intermittently returns an empty image -- observed
-  // several times in a row while the host, the hooks and the renderer all
-  // reported healthy, so it is the capture and not the page. Reporting it
-  // as a probe failure sent me looking for a product bug that was not
-  // there, more than once.
-  let png = null;
-  for (let attempt = 1; attempt <= 4 && !(png && png.length); attempt++) {
-    if (attempt > 1) {
-      console.log(`[main] capturePage came back empty, retry ${attempt - 1}`);
-      await new Promise(r => setTimeout(r, 700));
-    }
-    try {
-      png = (await wc.capturePage()).toPNG();
-    } catch (err) {
-      console.log('[main] capturePage threw:', err.message);
-    }
-  }
-  if (!png || png.length === 0) throw new Error('capturePage returned an empty image 4 times');
-  fs.writeFileSync(file, png);
-  // Verify before exiting. app.exit() is a hard exit that has been
-  // observed truncating the file to zero bytes even after a synchronous
-  // write, and a 0-byte PNG reads as "the GUI rendered nothing" rather
-  // than as the write race it actually is.
-  const onDisk = fs.statSync(file).size;
-  if (onDisk !== png.length) throw new Error(`wrote ${png.length}B but file is ${onDisk}B`);
-  return onDisk;
-}
-
-// The strip's file next to the view's: <name>.png -> <name>.strip.png
-const stripFileFor = (file) => file.replace(/(\.png)?$/i, '.strip.png');
 
 // --- the indexing assistant (#66) ----------------------------------------------------------
 // The service and the journal are shared by every window; each window has its own overlay (project, toast, list, views). The probe seam points
@@ -1293,7 +1250,8 @@ function watchPlayback(pw) {
   if (playback === null || !pw.win || playbackWatched.has(pw)) return;
   playbackWatched.set(pw, playback.watch(pw.win, pushToProject(pw)));
 }
-function windowCreated(pw) { giveUiFont(pw); watchPlayback(pw); }
+// W-PR2: a project window opened is a scan moment (design §3 default; a restore opens them, so it covers the launch too)
+function windowCreated(pw) { giveUiFont(pw); watchPlayback(pw); worktreeCleanup.scan().catch(() => {}); }
 
 // --- one window per project -------------------------------------------------------------------------------------
 // A second launch of this project is answered by the first window (focus + the lane it named) and ends without a window. The logic is
@@ -1690,75 +1648,12 @@ function startProbe() {
     appApi: createAppApi({ probePort: PROBE_PORT, token: PROBE_TOKEN, tempRoot: os.tmpdir(), registry, launchWindow, openProject, countWebContents: () => webContents.getAllWebContents().length, portNamed: !!EXPLICIT_PORT,
       appLock: () => ({ owns: ownsAppLock(), file: APP_LOCK.on ? appOwner.fileOf(APP_LOCK.dir) : null, pid: process.pid }),
       openWindows: () => readRecord(OPEN_WINDOWS_FILE),
-      home: homeProbeApi() }),
+      home: homeProbeApi({ homeWindow, showHome, metrics: () => app.getAppMetrics() }) }),
     windowApi: (root) => {
       const pw = root === undefined ? (launchWindow ? registry.get(launchWindow.root) : null) : registry.get(root);
       return pw ? pw.probeApi() : null;
     },
   });
-}
-
-// The Home probe's reach (only with the probe driver's port and token): the window's state, and a real click or typing in its page.
-function homeProbeApi() {
-  const page = async (js) => { const w = homeWindow.win(); return w ? w.webContents.executeJavaScript(js) : null; };
-  return {
-    async state() {
-      const w = homeWindow.win();
-      const dom = w ? await page(`({ title: document.title, cards: [...document.querySelectorAll('.card')].map((c) => ({ key: c.dataset.key,
-        cls: c.className, state: (c.querySelector('.state') || {}).textContent || '',
-        ask: (c.querySelector('.confirm .question') || {}).textContent || null, note: (c.querySelector('.card-note') || {}).textContent || null,
-        form: !!c.querySelector('.lane-form'), section: (c.closest('[data-section]') || { dataset: {} }).dataset.section || null })),
-        heads: [...document.querySelectorAll('[data-section]:not([hidden]) .section-head')].map((h) => h.textContent),
-        summary: document.getElementById('summary').textContent,
-        empty: (document.querySelector('.empty') || {}).textContent || null, notice: document.getElementById('notice').textContent,
-        filter: document.getElementById('filter').value, url: location.href, homeDisplay: typeof window.homeDisplay })`) : null;
-      return { open: homeWindow.isOpen(), visible: homeWindow.isVisible(), focused: !!w && w.isFocused(), bounds: w ? w.getBounds() : null, dom };
-    },
-    // a real click on the card's button (`act` is its data-act), as a person would make it
-    async click(key, act) {
-      const r = await page(`(() => { const c = [...document.querySelectorAll('.card')].find((x) => x.dataset.key === ${JSON.stringify(key)});
-        const b = c && c.querySelector('[data-act=' + JSON.stringify(${JSON.stringify(act)}) + ']'); if (!b) return false; b.click(); return true; })()`);
-      return r === true ? { ok: true } : { ok: false, error: 'no such button' };
-    },
-    async type(text) {
-      const r = await page(`(() => { const f = document.getElementById('filter'); f.value = ${JSON.stringify(text)};
-        f.dispatchEvent(new Event('input')); return true; })()`);
-      return r === true ? { ok: true } : { ok: false, error: 'Home is not open' };
-    },
-    async show() { showHome(); return { ok: true }; },
-    // PR #265 Dexter: a real double click on a card's button: mouse input at its centre, the second press 80 ms after the first, as
-    // a person's double click arrives; whatever is under the pointer then gets the second click
-    async dblClick(key, act) {
-      const w = homeWindow.win();
-      if (!w) return { ok: false, error: 'Home is not open' };
-      const at = await page(`(() => { const c = [...document.querySelectorAll('.card')].find((x) => x.dataset.key === ${JSON.stringify(key)});
-        const b = c && c.querySelector('[data-act=' + JSON.stringify(${JSON.stringify(act)}) + ']'); if (!b) return null;
-        b.scrollIntoView({ block: 'center' }); const r = b.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`);
-      if (!at) return { ok: false, error: 'no such button' };
-      const press = (clickCount) => {
-        w.webContents.sendInputEvent({ type: 'mouseDown', x: at.x, y: at.y, button: 'left', clickCount });
-        w.webContents.sendInputEvent({ type: 'mouseUp', x: at.x, y: at.y, button: 'left', clickCount });
-      };
-      press(1);
-      await new Promise((r) => setTimeout(r, 80));
-      press(2);
-      return { ok: true, at };
-    },
-    // H-PR3: a value typed into a card's New lane form field, with the event a person's typing raises
-    async field(key, field, value) {
-      const r = await page(`(() => { const c = [...document.querySelectorAll('.card')].find((x) => x.dataset.key === ${JSON.stringify(key)});
-        const f = c && c.querySelector('[data-field=' + JSON.stringify(${JSON.stringify(field)}) + ']'); if (!f) return false; f.value = ${JSON.stringify(value)};
-        f.dispatchEvent(new Event(f.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true })); return true; })()`);
-      return r === true ? { ok: true } : { ok: false, error: 'no such field' };
-    },
-    // the page sets location (a renderer navigation, as a dropped link makes one); Miguel B1's guard must leave home.html in place
-    async navigate(url) {
-      const r = await page(`(() => { location.href = ${JSON.stringify(url)}; return true; })()`);
-      return r === true ? { ok: true } : { ok: false, error: 'Home is not open' };
-    },
-    // Home's own close, as its close button makes it (H5: with no window left, Jiandu quits)
-    async close() { const w = homeWindow.win(); if (!w) return { ok: false, error: 'Home is not open' }; w.close(); return { ok: true }; },
-  };
 }
 
 // Closing the window detaches; it does not end the session.

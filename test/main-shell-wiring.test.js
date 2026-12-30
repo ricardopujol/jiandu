@@ -115,7 +115,10 @@ test('every strip channel is gated on the window\'s own page, and only they', ()
 test('every other channel is gated on "one of this window\'s tab views"', () => {
   // secretsFor(e) IS a gate: its definition below is `fromWindow(event) ? <that window's service> : null`, and every secrets:* handler answers a refusal on null
   assert.match(MAIN, /const secretsFor = \(event\) => \(fromWindow\(event\) \? projectRecords\.secretsOf\(viewOwner\(event\.sender\)\) : null\);/);
-  assert.deepStrictEqual(ungated(MAIN, /isTabView\(|fromWindow\(|secretsFor\(/, c => !c.name.startsWith('strip:') && !c.name.startsWith('home:')), []);
+  // tabOf(e.sender) IS a gate too (El Gordo 11): its definition is the isTabView check first, and null for any other sender; every site
+  // refuses on null (behaviour: test/tab-ipc-trust.test.js)
+  assert.match(MAIN, /const tabOf = \(sender\) => \(isTabView\(sender\) \? viewOwner\(sender\)\.tabShell\.tabForSender\(sender\) : null\);/);
+  assert.deepStrictEqual(ungated(MAIN, /isTabView\(|fromWindow\(|secretsFor\(|tabOf\(e\.sender\)/, c => !c.name.startsWith('strip:') && !c.name.startsWith('home:')), []);
   // Jiandu Home's two channels are its page's alone: gated on the Home window's own webContents (app/home-window.js isSender)
   assert.deepStrictEqual(ungated(MAIN, /homeWindow\.isSender\(/, c => c.name.startsWith('home:')), []);
 });
@@ -291,7 +294,8 @@ test('setCue drives the taskbar flash from cueFlash, and focus stops it (BACKLOG
 test('the screenshot path captures the SELECTED view and the strip beside it', () => {
   assert.match(MAIN, /capture\(sel\.webContents, outFile\)/);
   assert.match(MAIN, /capture\(pw\.win\.webContents, stripFileFor\(outFile\)\)/);   // app/project-window-probe.js reads the window through `pw`
-  assert.match(MAIN, /const stripFileFor = \(file\) => file\.replace\(/);
+  // the capture and the strip's file name live in app/main-probes.js (behaviour: test/main-probes.test.js)
+  assert.match(MAIN, /const \{ capture, stripFileFor, startVaultProbe, homeProbeApi \} = require\('\.\/main-probes'\);/);
 });
 
 test('the notification click goes to the tab that raised it', () => {
@@ -306,8 +310,8 @@ test('each tab view is shown only when selected and laid out below the strip', (
   // ...and not while the branch form's issue list is open (#119 A6): the strip page draws it over that area.
   assert.match(MAIN, /const shows = tab\.key === snapshot\.selectedKey && !pickerOpen;\s*tab\.view\.setVisible\(shows\)/);
   assert.match(MAIN, /const pickerOpen = !!\(snapshot\.create && snapshot\.create\.picker === true\)/);
-  // Below the strip -- unless focus mode lifts it over the strip (layout pass L1, #1),
-  // which a frameless window doesn't (Dexter L2 #3; the rule is viewTop's, unit-tested).
+  // Below the strip -- in focus mode below the 28 px focus row instead (DESIGN_FOCUS_COLOUR_FRAME C2), which a
+  // frameless window keeps at 34 (C9, Dexter L2 #3; the rule is viewTop's, unit-tested).
   assert.match(MAIN, /const top = viewTop\(\{ focusMode, frameless: windowFrameless, stripHeight: STRIP_HEIGHT \}\);/);
   assert.match(MAIN, /for \(const ev of \['resize'/);
 });
@@ -539,7 +543,7 @@ test("L1: the project's own layout is served to this window's tab views and push
   assert.ok(at !== -1, 'registerLayoutHandlers is called');
   const call = callText(MAIN, at);
   // single-instance PR 2: one registration, served from the asking page's window's own store, sync and send (app/project-records.js scopeFor);
-  // #211: the project's own layout store, the install-wide file is only a default (makeProjectLayoutStore)
+  // #211: the project's own layout store, the install-wide file is only a default (layoutStoreMaker, app/project-records.js)
   assert.match(call, /scopeFor: projectRecords\.scopeFor\(viewOwner, 'layoutSync'\)/);
   assert.doesNotMatch(call, /store:|isSender:|send:/, 'no store, gate or push of its own: the scope carries them');
 });
@@ -611,7 +615,7 @@ test('D1: the preload exposes layoutTree with one listener at a time, on its own
   assert.match(PRELOAD, /ipcRenderer\.removeAllListeners\('layout-tree'\), ipcRenderer\.on\('layout-tree'/);
 });
 
-test('L1 #1: focus mode lifts the tab view over the strip, and every view is told', () => {
+test('L1 #1 + focus colour frame C2: focus mode moves the tab view up to the focus row, and every view and the strip are told', () => {
   assert.match(MAIN, /\n  let focusMode = false;/);   // per window: a closure variable of the project window, never main's
   assert.doesNotMatch(MAIN, /\nlet focusMode\b/);
   const lv = bodyAt(MAIN, MAIN.indexOf('function layoutView('));
@@ -619,7 +623,34 @@ test('L1 #1: focus mode lifts the tab view over the strip, and every view is tol
   assert.match(lv, /y: top,/);
   const set = bodyAt(MAIN, MAIN.indexOf('function setFocusMode('));
   assert.match(set, /forEachView\(layoutView\)/);
-  assert.match(set, /send\('focus-mode', focusMode\)/);
+  assert.match(set, /forEachView\(\(v\) => v\.webContents\.send\('focus-mode', focusMode\)\)/);
+  // The strip page draws the row itself, so it hears focus mode too.
+  assert.match(set, /win\.webContents\.send\('focus-mode', focusMode\)/);
+});
+
+test('focus colour frame C2: a strip page that (re)loads while focus mode is on hears it, and the row\'s colours', () => {
+  const at = MAIN.indexOf("win.webContents.on('did-finish-load', () => {");
+  assert.ok(at !== -1);
+  const body = sliceTo(at, '\n    });');
+  assert.match(body, /if \(focusMode\) win\.webContents\.send\('focus-mode', true\);/);
+  assert.match(body, /win\.webContents\.send\('strip-frame', lastStripFrame\);/);
+});
+
+test('focus colour frame C3/C12: a tab reports its app and text colours; main keeps #rrggbb per tab and pushes the selected tab\'s', () => {
+  const c = channels.find(x => x.name === 'tab:frame');
+  assert.ok(c, 'tab:frame must be registered');
+  const handler = callText(MAIN, c.at);
+  assert.match(handler, /if \(!isTabView\(e\.sender\)\) return;/);
+  // Miguel G1: a null clears the tab's colour (the strip's own shows), anything else goes through report's #rrggbb check.
+  assert.match(handler, /const take = \(store, v\) => \(v === null \? store\.forget\(e\.sender\) : store\.report\(e\.sender, v\)\);/);
+  assert.match(handler, /const keptBg = take\(owner\.stripFrameBg, bg\);/);
+  assert.match(handler, /const keptText = take\(owner\.stripFrameText, text\);/);
+  assert.match(handler, /if \(keptBg \|\| keptText\) owner\.pushStripAccent\(\);/);
+  const push = bodyAt(MAIN, MAIN.indexOf('function pushStripAccent('));
+  assert.match(push, /stripFrameBg\.show\(sel\.webContents\)/, 'the SELECTED tab\'s own colours, never the last ones sent');
+  // Miguel G3: pushStripAccent runs on every model push; the frame goes out only when bg or text changed.
+  assert.match(push, /if \(frame\.bg !== lastStripFrame\.bg \|\| frame\.text !== lastStripFrame\.text\) \{\s*lastStripFrame = frame;\s*win\.webContents\.send\('strip-frame', lastStripFrame\);\s*\}/);
+  assert.strictEqual((push.match(/send\('strip-frame'/g) || []).length, 1, 'no unguarded send');
 });
 
 test('L1 #1: Ctrl+Shift+F toggles it, and only a tab view may ask through IPC', () => {
@@ -659,10 +690,11 @@ test('#37: tab:checkPaths and tab:openPath are gated FIRST and resolve against t
   const open = channels.find(x => x.name === 'tab:openPath');
   assert.ok(check && open, 'both channels are registered');
   const cb = callText(MAIN, check.at);
-  assert.match(cb, /^ipcMain\.handle\(\s*'tab:checkPaths',\s*\(e, lists\) => \{\s*if \(!isTabView\(e\.sender\)\) return \[\];/);
+  // the gate is tabOf (isTabView first, null for any other sender: pinned above), and its null is refused before anything else
+  assert.match(cb, /^ipcMain\.handle\(\s*'tab:checkPaths',\s*\(e, lists\) => \{\s*const tab = tabOf\(e\.sender\);\s*return tab \? /);
   assert.match(cb, /fileLink\.check\(lists, tab\.cwd, fileFs\)/);
   const ob = callText(MAIN, open.at);
-  assert.match(ob, /^ipcMain\.handle\(\s*'tab:openPath',\s*\(e, p\) => \{\s*if \(!isTabView\(e\.sender\)\) return \{ ok: false, why: 'refused' \};/);
+  assert.match(ob, /^ipcMain\.handle\(\s*'tab:openPath',\s*\(e, p\) => \{\s*const tab = tabOf\(e\.sender\);\s*if \(!tab\) return \{ ok: false, why: 'refused' \};/);
   assert.match(ob, /fileLink\.open\(p, tab\.cwd, fileFs, shell\)/);
 });
 

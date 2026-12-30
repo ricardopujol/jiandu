@@ -8,12 +8,13 @@
  * Repo-scanning, so deliberately NOT in Stryker's command.
  */
 const test = require('node:test');
+const { rendererSource } = require('./renderer-source');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
 
 const HOST = fs.readFileSync(path.join(__dirname, '..', 'host', 'host.js'), 'utf8');
-const RENDERER = fs.readFileSync(path.join(__dirname, '..', 'app', 'renderer.js'), 'utf8');
+const RENDERER = rendererSource();
 const strip = (src) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/[^\n]*/gm, '');
 const CODE = strip(HOST);
 
@@ -55,7 +56,7 @@ test('Miguel Y9: the page writes the reason into the diagnostics log, for a mod 
 
 test('the mod\'s port and token reach the child through its environment, and only when the server is up', () => {
   // The env is built by host/pty-env.js since #74 F2 (a claude session spreads modEnv; a shell tab doesn't: test/pty-env.test.js).
-  assert.match(CODE, /modEnv: modPort === null \? \{\} : \{ CLAUDE_CUSTOM_MOD_PORT: String\(modPort\), CLAUDE_CUSTOM_MOD_TOKEN: MOD_TOKEN \} \}\),/);
+  assert.match(CODE, /modEnv: modPort === null \? \{\} : \{ CLAUDE_CUSTOM_MOD_PORT: String\(modPort\), CLAUDE_CUSTOM_MOD_TOKEN: MOD_TOKEN \} \}\)[,;]/);   // `;` since PR #291 R2-3 builds the env once in spawnPty
   const ptyEnvSrc = require('fs').readFileSync(require('path').join(__dirname, '..', 'host', 'pty-env.js'), 'utf8');
   assert.match(ptyEnvSrc, /CLAUDE_CUSTOM_SESSION: '1',\s*\.\.\.modEnv,/);
 });

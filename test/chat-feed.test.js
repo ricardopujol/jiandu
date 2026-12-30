@@ -43,7 +43,9 @@ test('handle answers whether the snapshot changed', () => {
   const f = createChatFeed();
   assert.strictEqual(f.handle(START), false);
   assert.strictEqual(f.handle(ev('UserPromptSubmit', { prompt: 'hi' })), true);
+  // a tool call is not a conversation change (its task goes in note()'s own chat-doing frame: test/chat-working-line.test.js)
   assert.strictEqual(f.handle(ev('PreToolUse', { tool_name: 'Bash', tool_input: { command: 'ls' } })), false);
+  assert.strictEqual(f.snapshot().messages.length, 1);
   assert.strictEqual(f.handle(ev('Stop', { last_assistant_message: 'yo' })), true);
 });
 

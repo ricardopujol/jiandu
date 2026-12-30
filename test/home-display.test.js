@@ -83,7 +83,7 @@ test('clickTarget: a button names its action and card; a lane its path; anything
 
 test('the page: home.html loads the display in a strict CSP, the display is wrapped in an IIFE and leaves ONE name', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'app', 'home.html'), 'utf8');
-  assert.match(html, /Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'"/);
+  assert.match(html, /Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; media-src 'self'"/);
   assert.match(html, /<script src="home-display\.js"><\/script>/);
   assert.match(html, /Home stays open\. Closing it leaves every project window as it is\./);
   const src = fs.readFileSync(path.join(__dirname, '..', 'app', 'home-display.js'), 'utf8');

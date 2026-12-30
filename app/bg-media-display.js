@@ -21,8 +21,10 @@
  *     never mistaken for a broken one (Miguel M2, PR #91). Minimised or hidden
  *     get none: nobody can see the Style tab then.
  *
- * Lean mode (BACKLOG #62): `lean: true` holds a video on its first frame exactly as reduced motion does, wherever
- * else the inputs say it could play.
+ * Lean mode (BACKLOG #62, #226 L1): `lean: true` is no video at all ('unload': the src goes, so the decoder is released;
+ * renderer.html paints the lean colour instead). Leaving lean gives the element its file back.
+ * The pause from Jiandu Home (#213 V2): `videosPaused: true` holds every video on its first frame, as reduced motion does.
+ * Main says it for the app's life (app/playback-bridge.js); it is never saved, so every start plays.
  *
  * "Not yet known" is asymmetric on purpose. `visible` must be exactly `true`:
  * a window that has not said it is on screen is not decoding video. The three
@@ -39,14 +41,65 @@
 
 function shouldPlay(state) {
   const s = state && typeof state === 'object' ? state : {};
-  return s.visible === true && s.minimised !== true && s.onBattery !== true && s.reducedMotion !== true && s.lean !== true;
+  return s.visible === true && s.minimised !== true && s.onBattery !== true && s.reducedMotion !== true && s.lean !== true
+    && s.videosPaused !== true;
 }
 
-/** 'play', 'pause', or 'still' (reduced motion: the first frame, held). */
+/**
+ * 'play', 'pause', 'still' (the first frame, held: reduced motion, or the pause from Jiandu Home), or 'unload' (lean mode: no
+ * video at all, its decoder released; #226 L1). Lean comes first: a lean window shows a plain colour, never a frame.
+ */
 function playbackAction(state) {
   const s = state && typeof state === 'object' ? state : {};
-  if (s.reducedMotion === true || s.lean === true) return 'still';
+  if (s.lean === true) return 'unload';
+  if (s.reducedMotion === true || s.videosPaused === true) return 'still';
   return shouldPlay(s) ? 'play' : 'pause';
+}
+
+/**
+ * V4 (Dexter 1, Miguel Y1): the pause holds EVERY moving background, so a picture that moves (a GIF, APNG, animated WebP or SVG;
+ * V7: read from its content, and one whose motion is not known is held too, the safe side) shows its first frame while it is on.
+ * Lean holds nothing: it shows no picture at all.
+ */
+function holdsImage(state, animates) {
+  const s = state && typeof state === 'object' ? state : {};
+  return animates === true && s.lean !== true && s.videosPaused === true;
+}
+
+/**
+ * V6 (Dexter 3): what a page reports to main for Home's count: it shows a moving background now, a video (loaded, not refused) or a
+ * picture that moves. The pause does not change it (a held background is still one the switch holds); lean does (it shows neither).
+ * V7: `imageAnimates` is the host's reading of the picture's content (host/image-motion.js): null is not known, and so is the answer
+ * (the count line hides), unless a video already moves.
+ */
+function movesNow(facts) {
+  const f = facts && typeof facts === 'object' ? facts : {};
+  if (f.lean === true) return false;
+  if (f.video === true || f.imageAnimates === true) return true;
+  return f.imageAnimates === null ? null : false;
+}
+
+// V7: whether the host found the picture moving (its style message's `animated`); anything but a real boolean is not known
+function imageMotionOf(style) {
+  const a = style && typeof style === 'object' ? style.animated : undefined;
+  return a === true || a === false ? a : null;
+}
+
+// The unloaded video's file waits on the element (data-bg-src) for the way back. A video with no src decodes nothing: the
+// load() after the src goes is what releases the pipeline (a paused or hidden <video> keeps its decoded buffers).
+const attr = (video, name) => (typeof video.getAttribute === 'function' ? video.getAttribute(name) : null);
+function unload(video) {
+  const src = attr(video, 'src');
+  if (!src || typeof video.removeAttribute !== 'function') return;
+  if (video.dataset && typeof video.dataset === 'object') video.dataset.bgSrc = src;
+  video.removeAttribute('src');
+  try { if (typeof video.load === 'function') video.load(); } catch { /* detached */ }
+}
+function reload(video) {
+  const kept = video.dataset && typeof video.dataset === 'object' ? video.dataset.bgSrc : undefined;
+  if (typeof kept !== 'string' || !kept || attr(video, 'src') || typeof video.setAttribute !== 'function') return;
+  video.setAttribute('src', kept);
+  delete video.dataset.bgSrc;
 }
 
 /**
@@ -57,6 +110,12 @@ function playbackAction(state) {
 function applyPlayback(video, state) {
   const action = playbackAction(state);
   if (!video || typeof video !== 'object') return action;
+  if (action === 'unload') {
+    try { if (typeof video.pause === 'function') video.pause(); } catch { /* detached */ }
+    try { unload(video); } catch { /* detached */ }
+    return action;
+  }
+  try { reload(video); } catch { /* detached */ }
   if (action === 'play') {
     if (typeof video.play === 'function') {
       try {
@@ -111,7 +170,8 @@ function unplayableNote(error) {
 
 function pausedNote(state) {
   const s = state && typeof state === 'object' ? state : {};
-  if (s.lean === true) return 'Held on its first frame while lean mode is on; it plays again when you go back to normal';
+  if (s.lean === true) return 'Not shown while lean mode is on; it plays again when you go back to normal';
+  if (s.videosPaused === true) return 'Held on its first frame: video backgrounds are paused in Jiandu Home (Machine tab)';
   if (s.reducedMotion === true) return 'Held on its first frame: your system asks for reduced motion';
   if (s.onBattery === true) return 'Paused while on battery; it plays again when you plug in';
   return null;
@@ -122,13 +182,36 @@ function pausedNote(state) {
  * which host/look.js keeps readable against the CLI's own text -- not the raw app colour, which can equal that text. Falls back to the
  * chrome's own background, then to null (the CSS then uses --bg).
  */
+const hexOf = (v) => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : null);
 function plainColourOf(theme) {
-  const hex = (v) => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : null);
   const t = theme && typeof theme === 'object' ? theme : {};
-  return hex(t.terminal && t.terminal.background) || hex(t.chrome && t.chrome.bg);
+  return hexOf(t.terminal && t.terminal.background) || hexOf(t.chrome && t.chrome.bg);
 }
 
-const API = { plainColourOf, shouldPlay, playbackAction, applyPlayback, mediaFor, fileUrl, unplayableNote, pausedNote };
+// WCAG relative luminance and contrast, for the lean colour's guard
+const rgbOf = (hex) => { const n = parseInt(hex.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; };
+const channel = (c) => { const v = c / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+const luminance = (hex) => { const [r, g, b] = rgbOf(hex); return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b); };
+const contrast = (a, b) => { const x = luminance(a); const y = luminance(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+const READABLE = 4.5;
+
+/**
+ * The lean colour (#226 L1, Ricardo's pick "A", 2026-12-23): the FLAT app colour, not darkened. Through the same guard Plain colour
+ * has (V5: Dexter 2, Miguel G3): when the terminal's text would read below 4.5:1 on the app colour, Plain colour's own colour
+ * (plainColourOf: the terminal's background, which host/look.js keeps readable against that text) is used instead. A light look is
+ * never darker than its app colour. Null with no colour to start from (the CSS fallback paints the app colour).
+ */
+function leanColourOf(theme) {
+  const t = theme && typeof theme === 'object' ? theme : {};
+  const app = hexOf(t.chrome && t.chrome.bg);
+  const plain = plainColourOf(theme);
+  if (!app) return plain;
+  const text = hexOf(t.terminal && t.terminal.foreground);
+  if (text && plain && contrast(text, app) < READABLE && contrast(text, plain) > contrast(text, app)) return plain;
+  return app;
+}
+
+const API = { plainColourOf, leanColourOf, shouldPlay, playbackAction, holdsImage, movesNow, imageMotionOf, applyPlayback, mediaFor, fileUrl, unplayableNote, pausedNote };
 
 if (typeof module !== 'undefined' && module.exports) module.exports = API;
 else root.bgMedia = API;

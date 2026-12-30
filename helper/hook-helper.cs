@@ -45,8 +45,17 @@ static class HookHelper
             // Claude Code delivers the hook payload as JSON on stdin. It is
             // forwarded verbatim rather than reparsed: the helper's job is
             // transport, and parsing here would add startup cost for nothing.
+            // Read as BYTES and decode as UTF-8, never through Console.In: its
+            // encoding is the console's code page (on .NET Framework, OEM 437/850
+            // with a console and ANSI 1252 without), which turned C:\Users\José
+            // into C:\Users\JosÃ© in the csc build. test/hook-helper-encoding.test.js.
             string payload = "";
-            try { payload = Console.In.ReadToEnd(); } catch { }
+            try
+            {
+                using (var stdin = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false)))
+                    payload = stdin.ReadToEnd();
+            }
+            catch { }
             payload = payload.Trim();
             if (payload.Length == 0) payload = "{}";
 

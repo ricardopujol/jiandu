@@ -2710,6 +2710,8 @@ function shortcutFor(input) {
   // Layout pass L1 (#1): only the terminal shows. Main's, so it works from any
   // tab view and the key never reaches the pty.
   if (key === 'f' && input.shift) return 'focus-mode';
+  // DESIGN_MODEL_OFFER.md K8: the model menu, the only way to it in focus mode. Ctrl+M alone is Enter to a terminal.
+  if (key === 'm' && input.shift) return 'model-menu';
   return null;
 }
 
@@ -2730,7 +2732,7 @@ function shortcutWillAct(action, shell) {
 const PROBE_TOKEN_MIN = 16;
 // The selected view's probe actions (layout pass L1): named, so the driver can
 // never hand the page a string of code to run.
-const VIEW_PROBE_ACTIONS = new Set(['previewState', 'previewDo', 'animState', 'state', 'move', 'select', 'toggleAll', 'dropOwn', 'measure', 'openMenu', 'closeMenu', 'secretRedraw', 'reconnect', 'focusState',
+const VIEW_PROBE_ACTIONS = new Set(['previewState', 'previewDo', 'animState', 'state', 'move', 'select', 'dropOwn', 'openMenu', 'closeMenu', 'reconnect', 'focusState',
   // dockable panels D1: verify/probe-dock-tree.js
   'boxes', 'layout', 'dock', 'hide', 'show', 'foldAll', 'drag', 'tabClick', 'gutter', 'gutterRace', 'abortedDrag', 'menuTick', 'menuButton', 'squeeze',
   // dockable panels D3: verify/probe-dock-tree.js
@@ -2761,6 +2763,8 @@ const VIEW_PROBE_ACTIONS = new Set(['previewState', 'previewDo', 'animState', 's
   'wandState', 'wandClick', 'wandSetField', 'wandDrag', 'wandFocus', 'wandKey',
   // BACKLOG #119 A7: verify/probe-schedules.js reads the Schedules panel and clicks a row
   'schedulesState', 'schedulesClick',
+  // #225 part 2: verify/probe-council-models.js reads the Models tab's council section and types into its ask box
+  'councilState', 'councilDo',
   // backlog #63: verify/probe-resource-panel.js reads the Resources panel and chip, and clicks them
   'resourcesState', 'resourcesClick', 'resourcesChipMenu', 'resourcesHistoryDo',
   // backlog #41: verify/probe-games.js reads the Games panel and operates it
@@ -2852,6 +2856,16 @@ async function handleProbeCommand(line, api, expectedToken) {
       case 'homeNavigate':
         if (typeof cmd.url !== 'string' || !cmd.url) return { ok: false, error: 'homeNavigate needs a url' };
         return await api.homeNavigate(cmd.url);
+      case 'homeShot':
+        if (typeof cmd.file !== 'string' || !cmd.file) return { ok: false, error: 'homeShot needs a file' };
+        return await api.homeShot(cmd.file);
+      case 'homeMemory': return await api.homeMemory();
+      case 'homeFocus':
+        if (typeof cmd.key !== 'string' || !cmd.key || typeof cmd.act !== 'string' || !cmd.act) return { ok: false, error: 'homeFocus needs a key and an act' };
+        return await api.homeFocus(cmd.key, cmd.act);
+      case 'homeMachine':
+        if (cmd.tab !== undefined && cmd.tab !== 'projects' && cmd.tab !== 'machine') return { ok: false, error: 'homeMachine tab is projects or machine' };
+        return await api.homeMachine({ tab: cmd.tab || null, toggle: cmd.toggle === true });
       case 'reader-unsaved':
         if (typeof cmd.key !== 'string' || !cmd.key || typeof cmd.path !== 'string' || !cmd.path) return { ok: false, error: 'reader-unsaved needs a key and a path' };
         return await api.readerUnsaved(cmd.key, cmd.path);
@@ -2961,7 +2975,7 @@ async function handleProbeCommand(line, api, expectedToken) {
       case 'windowBlur': return await api.windowBlur();
       case 'view':
         // Layout pass L1: one of the selected view's NAMED probe actions
-        // (renderer.js window.__dockProbe), never a string of code.
+        // (app/dock-probe.js window.__dockProbe), never a string of code.
         if (typeof cmd.action !== 'string' || !VIEW_PROBE_ACTIONS.has(cmd.action)) {
           return { ok: false, error: 'view needs a known action' };
         }

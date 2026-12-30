@@ -5,8 +5,6 @@
  */
 const test = require('node:test');
 const assert = require('node:assert');
-const fs = require('fs');
-const path = require('path');
 const fc = require('fast-check');
 const { JSDOM } = require('jsdom');
 
@@ -61,6 +59,62 @@ test('"Claude is working" shows only in the chat view, only while a turn is open
   assert.strictEqual(els.working.hidden, true);
   view.update({ messages: [], working: true, view: { show: 'terminal', note: null } });
   assert.strictEqual(els.working.hidden, true);
+});
+
+test('#206: the working line names the task, picked by workingLine, as text', () => {
+  const { view, els } = setup();
+  view.update({ messages: [], working: true, doing: 'Read: <b>x</b>.js', program: null, view: show });
+  assert.strictEqual(els.working.textContent, 'Claude is working · Read: <b>x</b>.js');
+  assert.strictEqual(els.working.querySelector('b'), null, 'the task is text, never markup');
+  assert.strictEqual(els.working.title, els.working.textContent, 'the tooltip holds what the ellipsis cuts');
+  view.update({ messages: [], working: true, doing: 'Bash: Compiling', program: { state: 'working', msg: 'Compiling' }, view: show });
+  assert.strictEqual(els.working.textContent, 'Claude is working · Compiling');
+  view.update({ messages: [], working: true, doing: 'Bash', program: { state: 'working', msg: 'Running make --token=abc' }, view: show });
+  assert.strictEqual(els.working.textContent, 'Claude is working…', 'a CLI msg that is not the running call\'s description is not shown (Dexter r2 O1)');
+  assert.strictEqual(els.working.title, 'Claude is working…');
+  view.update({ messages: [], working: true, view: show });
+  assert.strictEqual(els.working.textContent, 'Claude is working…');
+});
+
+test('Miguel L6: the working line\'s head is spoken once; the task after it is aria-hidden, so each tool call is not read out', () => {
+  const { view, els } = setup();
+  view.update({ messages: [], working: true, doing: 'Bash: one', view: show });
+  const head = els.working.firstChild;
+  const task = els.working.querySelector('.chat-working-task');
+  assert.strictEqual(head.nodeType, 3);
+  assert.strictEqual(head.textContent, 'Claude is working');
+  assert.strictEqual(task.getAttribute('aria-hidden'), 'true');
+  assert.strictEqual(task.textContent, ' · Bash: one');
+  view.update({ messages: [], working: true, doing: 'Bash: two', view: show });
+  view.update({ messages: [], working: true, doing: null, view: show });
+  assert.strictEqual(els.working.firstChild, head, 'the spoken head is the same node: a live region does not repeat it');
+  assert.strictEqual(head.textContent, 'Claude is working');
+  assert.strictEqual(task.textContent, '…');
+});
+
+test('R8: PageUp / PageDown in the type box page the log; Ctrl+Home / Ctrl+End jump only with the box empty', () => {
+  const { view, els, win } = setup();
+  view.update({ messages: [], working: false, view: show });
+  let top = 500;
+  Object.defineProperty(els.log, 'scrollTop', { get: () => top, set: (v) => { top = v; }, configurable: true });
+  Object.defineProperty(els.log, 'clientHeight', { value: 300, configurable: true });
+  Object.defineProperty(els.log, 'scrollHeight', { value: 2000, configurable: true });
+  const key = (k, o = {}) => { const e = new win.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...o }); els.input.dispatchEvent(e); return e.defaultPrevented; };
+  assert.strictEqual(key('PageUp'), true);
+  assert.strictEqual(top, 240, 'one page up (the page less the stick margin)');
+  key('PageDown');
+  key('PageDown');
+  assert.strictEqual(top, 760);
+  key('PageUp'); key('PageUp'); key('PageUp'); key('PageUp');
+  assert.strictEqual(top, 0, 'never below the top');
+  assert.strictEqual(key('End', { ctrlKey: true }), true);
+  assert.strictEqual(top, 2000);
+  key('Home', { ctrlKey: true });
+  assert.strictEqual(top, 0);
+  els.input.value = 'half a message';
+  assert.strictEqual(key('End', { ctrlKey: true }), false, 'with text in the box Ctrl+End moves the caret, as in any text box');
+  assert.strictEqual(top, 0);
+  assert.strictEqual(key('PageUp', { shiftKey: true }), false, 'Shift+PageUp selects text, as in any text box');
 });
 
 test('an empty chat says what it will hold', () => {
@@ -211,11 +265,8 @@ test('a refused send keeps what was typed', async () => {
   assert.strictEqual(els.input.value, 'keep me');
 });
 
-test('the file cannot parse HTML at all: no innerHTML, outerHTML, insertAdjacentHTML, document.write or DOMParser', () => {
-  const src = fs.readFileSync(path.join(__dirname, '..', 'app', 'chat-display.js'), 'utf8')
-    .split('\n').filter(l => !/^\s*(\/\/|\*|\/\*)/.test(l)).join('\n');
-  assert.doesNotMatch(src, /innerHTML|outerHTML|insertAdjacentHTML|document\.write|DOMParser|createContextualFragment|srcdoc/);
-});
+// "the file cannot parse HTML at all" scans app/chat-display.js as text: it lives in test/source-contracts.test.js (this file is in the
+// Stryker command, and a scan of a mutated module's text aborts the dry run).
 
 test('property: whatever the text, the log holds only the allowed elements and no event-handler attribute', () => {
   const ALLOWED = new Set(['DIV', 'SPAN', 'P', 'CODE', 'PRE', 'STRONG', 'EM', 'A', 'BLOCKQUOTE', 'UL', 'OL', 'LI', 'TABLE', 'TR', 'TH', 'TD', 'HR', 'BUTTON']);

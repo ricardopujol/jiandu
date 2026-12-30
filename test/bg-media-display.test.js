@@ -177,25 +177,187 @@ test('PROPERTY M2: whenever the play rule stops a visible video for battery or m
   }));
 });
 
-// --- lean mode (BACKLOG #62): a video holds its first frame, never plays ------------------------------
+// --- lean mode (BACKLOG #62, #226 L1): no video at all, its decoder released -------------------------------------------
 
-test('lean: a video background never plays, however visible the window is; it holds frame zero like reduced motion', () => {
+// A video element as far as applyPlayback uses it: its src attribute, load(), play/pause, currentTime, and a dataset.
+function mediaEl({ src = 'file:///C:/p/background.webm', currentTime = 3 } = {}) {
+  const v = { calls: [], currentTime, dataset: {}, attrs: src ? { src } : {} };
+  v.getAttribute = (n) => (Object.prototype.hasOwnProperty.call(v.attrs, n) ? v.attrs[n] : null);
+  v.setAttribute = (n, val) => { v.attrs[n] = String(val); v.calls.push(`set:${n}`); };
+  v.removeAttribute = (n) => { delete v.attrs[n]; v.calls.push(`remove:${n}`); };
+  v.load = () => v.calls.push('load');
+  v.play = () => { v.calls.push('play'); return Promise.resolve(); };
+  v.pause = () => v.calls.push('pause');
+  return v;
+}
+
+test('lean (#226 L1): a video background is unloaded, however visible the window is; only a real true is lean', () => {
   assert.strictEqual(shouldPlay({ ...BASE, lean: true }), false);
-  assert.strictEqual(playbackAction({ ...BASE, lean: true }), 'still');
+  assert.strictEqual(playbackAction({ ...BASE, lean: true }), 'unload');
+  assert.strictEqual(playbackAction({ ...BASE, lean: true, reducedMotion: true, videosPaused: true }), 'unload', 'lean wins over every still');
   assert.strictEqual(playbackAction({ ...BASE, lean: false }), 'play');
   assert.strictEqual(playbackAction({ ...BASE, lean: 'yes' }), 'play', 'only a real true is lean');
 });
 
-test('lean: applyPlayback pauses a playing video and seeks it to frame zero', () => {
-  const calls = [];
-  const v = { currentTime: 3, play: () => calls.push('play'), pause: () => calls.push('pause') };
-  assert.strictEqual(applyPlayback(v, { ...BASE, lean: true }), 'still');
-  assert.deepStrictEqual(calls, ['pause']);
-  assert.strictEqual(v.currentTime, 0);
+test('lean (#226 L1): applyPlayback pauses, drops the src and calls load(), so the decoder is released, not only hidden', () => {
+  const v = mediaEl();
+  assert.strictEqual(applyPlayback(v, { ...BASE, lean: true }), 'unload');
+  assert.strictEqual(v.getAttribute('src'), null, 'no src: nothing decodes');
+  assert.deepStrictEqual(v.calls, ['pause', 'remove:src', 'load']);
+  assert.strictEqual(v.dataset.bgSrc, 'file:///C:/p/background.webm', 'the file is kept on the element for the way back');
+  applyPlayback(v, { ...BASE, lean: true });
+  assert.deepStrictEqual(v.calls, ['pause', 'remove:src', 'load', 'pause'], 'unloading twice loads nothing again');
 });
 
-test('lean: the Style tab explains a held video, and says lean mode (not battery) when that is why', () => {
+test('lean (#226 L1): leaving lean gives the video its file back and plays it; a still or a pause also brings it back', () => {
+  for (const [state, action] of [[BASE, 'play'], [{ ...BASE, videosPaused: true }, 'still'], [{ ...BASE, minimised: true }, 'pause']]) {
+    const v = mediaEl();
+    applyPlayback(v, { ...BASE, lean: true });
+    v.calls.length = 0;
+    assert.strictEqual(applyPlayback(v, state), action);
+    assert.strictEqual(v.getAttribute('src'), 'file:///C:/p/background.webm', action);
+    assert.strictEqual(v.dataset.bgSrc, undefined, 'nothing kept once it is back');
+    assert.strictEqual(v.calls[0], 'set:src', 'the file comes back before anything else');
+  }
+});
+
+test('unload: a video with no file is left as it is; an element without the DOM methods is no throw', () => {
+  const v = mediaEl({ src: null });
+  assert.strictEqual(applyPlayback(v, { ...BASE, lean: true }), 'unload');
+  assert.strictEqual(v.dataset.bgSrc, undefined);
+  assert.ok(!v.calls.includes('load'));
+  assert.doesNotThrow(() => applyPlayback({}, { ...BASE, lean: true }));
+  assert.doesNotThrow(() => applyPlayback({ pause() { throw new Error('detached'); } }, { ...BASE, lean: true }));
+});
+
+test('lean: the Style tab says a video is not shown in lean mode (not battery) when that is why', () => {
   const { pausedNote } = require('../app/bg-media-display');
   assert.match(pausedNote({ ...BASE, lean: true }), /[Ll]ean/);
   assert.strictEqual(pausedNote(BASE), null);
+});
+
+// --- the pause from Jiandu Home (#213 V2): every video background shows its still frame ----------------------------------
+
+test('videosPaused (#213 V2): a paused video never plays and holds frame zero; only a real true pauses', () => {
+  assert.strictEqual(shouldPlay({ ...BASE, videosPaused: true }), false);
+  assert.strictEqual(playbackAction({ ...BASE, videosPaused: true }), 'still');
+  assert.strictEqual(playbackAction({ ...BASE, videosPaused: true, minimised: true }), 'still');
+  for (const odd of [false, null, undefined, 'true', 1]) assert.strictEqual(playbackAction({ ...BASE, videosPaused: odd }), 'play', String(odd));
+  const v = mediaEl();
+  assert.strictEqual(applyPlayback(v, { ...BASE, videosPaused: true }), 'still');
+  assert.deepStrictEqual(v.calls, ['pause'], 'paused, not unloaded: its still frame stays on screen');
+  assert.strictEqual(v.currentTime, 0);
+});
+
+test('videosPaused (#213 V2): the Style tab says where the pause was set, so a still video is not mistaken for a broken one', () => {
+  const { pausedNote } = require('../app/bg-media-display');
+  assert.match(pausedNote({ ...BASE, videosPaused: true }), /Jiandu Home/);
+});
+
+test('PROPERTY: playbackAction is unload exactly when lean; else still exactly when paused or reduced motion; play only when shouldPlay', () => {
+  const tri = fc.constantFrom(true, false, null, undefined, 'x');
+  fc.assert(fc.property(tri, tri, tri, tri, tri, tri, (visible, minimised, onBattery, reducedMotion, lean, videosPaused) => {
+    const s = { visible, minimised, onBattery, reducedMotion, lean, videosPaused };
+    const a = playbackAction(s);
+    assert.strictEqual(a === 'unload', lean === true);
+    if (lean !== true) assert.strictEqual(a === 'still', reducedMotion === true || videosPaused === true);
+    assert.strictEqual(a === 'play', shouldPlay(s));
+  }));
+});
+
+test('PROPERTY: whenever a visible video is held for a reason the person chose (lean, the pause, battery, motion), there is a note', () => {
+  const { pausedNote } = require('../app/bg-media-display');
+  const tri = fc.constantFrom(true, false, null, undefined);
+  fc.assert(fc.property(tri, tri, tri, tri, (onBattery, reducedMotion, lean, videosPaused) => {
+    const s = { visible: true, minimised: false, onBattery, reducedMotion, lean, videosPaused };
+    assert.strictEqual(pausedNote(s) !== null, !shouldPlay(s), JSON.stringify(s));
+  }));
+});
+
+// --- #226 L1 / V5 (Dexter 2, Miguel G3): the lean colour goes through Plain colour's readability guard ---------------------------
+
+const lin = (c) => { const v = c / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+const lum = (hex) => { const n = parseInt(hex.slice(1), 16); return 0.2126 * lin(n >> 16) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255); };
+const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+const themeOf = (bg, fg) => ({ chrome: { bg }, terminal: { background: bg, foreground: fg } });
+
+test('L1 "A" (Ricardo, 2026-12-23): the lean colour is the FLAT app colour, dark or light, not darkened', () => {
+  const { leanColourOf } = require('../app/bg-media-display');
+  assert.strictEqual(leanColourOf(themeOf('#2a1a40', '#e6e6e6')), '#2a1a40');
+  assert.strictEqual(leanColourOf(themeOf('#d0d4dc', '#202020')), '#d0d4dc');
+  assert.strictEqual(leanColourOf(null), null, 'no theme: no colour (the CSS fallback paints)');
+  assert.strictEqual(leanColourOf({ chrome: { bg: 'red' } }), null);
+});
+
+test('V5 guard: text that would not read on the app colour gets Plain colour\'s own (the terminal\'s, kept readable) instead', () => {
+  const { leanColourOf } = require('../app/bg-media-display');
+  const theme = { chrome: { bg: '#444444' }, terminal: { background: '#000000', foreground: '#555555' } };
+  assert.strictEqual(leanColourOf(theme), '#000000');
+  assert.strictEqual(leanColourOf({ chrome: { bg: '#444444' }, terminal: { background: '#000000', foreground: '#ffffff' } }), '#444444', 'it reads: the app colour');
+});
+
+test('V5 pin (Dexter 2): a light look #ffffff with #767676 text keeps 4.5:1 and is never darker than its app colour', () => {
+  const { leanColourOf } = require('../app/bg-media-display');
+  const c = leanColourOf(themeOf('#ffffff', '#767676'));
+  assert.ok(ratio('#767676', c) >= 4.5, `${c}: ${ratio('#767676', c).toFixed(2)}:1`);
+  assert.ok(lum(c) >= lum('#ffffff'));
+});
+
+test('V5 PROPERTY: the lean colour is the app colour (never darker), and text that read on it still reads', () => {
+  const { leanColourOf } = require('../app/bg-media-display');
+  const hex = fc.integer({ min: 0, max: 0xffffff }).map((n) => '#' + n.toString(16).padStart(6, '0'));
+  fc.assert(fc.property(hex, hex, fc.boolean(), (bg, fg, light) => {
+    const c = leanColourOf(themeOf(bg, fg), light);
+    assert.match(c, /^#[0-9a-f]{6}$/);
+    assert.strictEqual(c, bg, 'A: the flat app colour');
+    if (ratio(fg, bg) >= 4.5) assert.ok(ratio(fg, c) >= 4.5, `${fg} on ${bg} -> ${c}: ${ratio(fg, c).toFixed(2)}`);
+  }), { numRuns: 500 });
+});
+
+// --- V4 (Dexter 1, Miguel Y1): the pause holds EVERY moving background still, an animated picture too --------------------------
+
+test('V4: holdsImage: a picture that may animate is held on its first frame while the pause is on; lean shows no picture at all', () => {
+  const { holdsImage } = require('../app/bg-media-display');
+  assert.strictEqual(holdsImage({ ...BASE, videosPaused: true }, true), true, 'a GIF while paused: its first frame');
+  assert.strictEqual(holdsImage({ ...BASE, videosPaused: true }, false), false, 'a JPEG never moves: untouched');
+  assert.strictEqual(holdsImage({ ...BASE, videosPaused: false }, true), false, 'not paused: it moves');
+  assert.strictEqual(holdsImage({ ...BASE, videosPaused: true, lean: true }, true), false, 'lean: the lean colour, no picture to hold');
+  assert.strictEqual(holdsImage({ ...BASE, videosPaused: 'true' }, true), false, 'only a real true pauses');
+  assert.strictEqual(holdsImage(null, true), false);
+});
+
+test('V4 PROPERTY: an image is held exactly when paused, not lean, and it may animate', () => {
+  const { holdsImage } = require('../app/bg-media-display');
+  const tri = fc.constantFrom(true, false, null, undefined, 'true', 1);
+  fc.assert(fc.property(tri, tri, tri, (videosPaused, lean, animates) => {
+    assert.strictEqual(holdsImage({ ...BASE, videosPaused, lean }, animates), videosPaused === true && lean !== true && animates === true);
+  }));
+});
+
+test('V6: movesNow: what a page reports to Home: a video or an animated picture it shows; lean shows neither', () => {
+  const { movesNow } = require('../app/bg-media-display');
+  assert.strictEqual(movesNow({ lean: false, video: true, imageAnimates: false }), true);
+  assert.strictEqual(movesNow({ lean: false, video: false, imageAnimates: true }), true, 'a GIF moves (and the pause holds it)');
+  assert.strictEqual(movesNow({ lean: false, video: false, imageAnimates: false }), false, 'a JPEG, Plain colour or none');
+  assert.strictEqual(movesNow({ lean: true, video: true, imageAnimates: true }), false, 'lean: the video is unloaded, no picture shows');
+  assert.strictEqual(movesNow({ video: 'yes' }), false);
+  assert.strictEqual(movesNow(null), false);
+});
+
+// --- V7: the picture's motion comes from its content (host/image-motion.js); not known is null ---------------------------------
+
+test('V7: movesNow says null (not known) for a picture whose motion is not known, unless a video already moves or lean shows none', () => {
+  const { movesNow } = require('../app/bg-media-display');
+  assert.strictEqual(movesNow({ lean: false, video: false, imageAnimates: null }), null, 'the count line hides');
+  assert.strictEqual(movesNow({ lean: false, video: false, imageAnimates: undefined }), false, 'no picture at all: still');
+  assert.strictEqual(movesNow({ lean: false, video: true, imageAnimates: null }), true);
+  assert.strictEqual(movesNow({ lean: true, video: false, imageAnimates: null }), false);
+  assert.strictEqual(movesNow({ lean: false, video: false, imageAnimates: false }), false);
+});
+
+test('V7: imageMotionOf: the host\'s word, or null (an older host says nothing; not known)', () => {
+  const { imageMotionOf } = require('../app/bg-media-display');
+  assert.strictEqual(imageMotionOf({ animated: true }), true);
+  assert.strictEqual(imageMotionOf({ animated: false }), false);
+  for (const odd of [{ animated: 'yes' }, {}, null, { animated: 1 }]) assert.strictEqual(imageMotionOf(odd), null);
 });

@@ -36,6 +36,8 @@ contextBridge.exposeInMainWorld('harness', {
   raise: () => ipcRenderer.send('tab:raise'),
   //   reportAccent the look's accent (#rrggbb): main hands it to the strip page, which is its own document (#64)
   reportAccent: (hex) => ipcRenderer.send('tab:accent', hex),
+  //   reportFrame the look's app colour and text colour (#rrggbb each), for focus mode's tab row on the strip page
+  reportFrame: (bg, text) => ipcRenderer.send('tab:frame', bg, text),
   //   onTypeCommand main -> page { id, command, submit }: type it into THIS tab's box, the top bar's way (PR #93 F3);
   //                 with submit, press Enter too when the page's submit gate allows (BACKLOG #61)
   //   typed         page -> main { id, ok, reason?, box?, submitted?, flash? }: what came of it; main
@@ -194,6 +196,18 @@ contextBridge.exposeInMainWorld('harness', {
     set: (kind, id, on) => ipcRenderer.invoke('favourites:set', kind, id, on),
   },
 
+  // The model menu's real names and the new-model offer (app/model-offer-bridge.js): `get` re-reads the CLI's catalogue,
+  // `dismiss` is Not now for one model id (every tab and window), `onUpdate` follows a catalogue change or another
+  // window's Not now (replace-don't-accumulate, like onImagesEnabled).
+  modelOffer: {
+    get: () => ipcRenderer.invoke('modelOffer:get'),
+    dismiss: (id) => ipcRenderer.invoke('modelOffer:dismiss', id),
+    onUpdate: (fn) => (ipcRenderer.removeAllListeners('model-offer'), ipcRenderer.on('model-offer',
+      (_e, snap) => {
+        try { fn(snap); } catch (err) { console.error('[preload] model-offer listener threw', err); }
+      }), () => ipcRenderer.removeAllListeners('model-offer')),
+  },
+
   // Agent pictures (BACKLOG C #13, #18) -- see app/avatar-bridge.js. `pick`
   // opens the OS file dialog and answers a path (or null); the page then hands
   // that path to the host, which copies it into the app's data folder.
@@ -246,6 +260,8 @@ contextBridge.exposeInMainWorld('harness', {
       (_e, state) => {
         try { fn(state); } catch (err) { console.error('[preload] playback-state listener threw', err); }
       }), () => ipcRenderer.removeAllListeners('playback-state')),
+    // V6 (#213): the page says whether it shows a moving background now, for Jiandu Home's count; main checks the shape
+    report: (moving) => ipcRenderer.send('playback:report', { moving: moving === true ? true : moving === false ? false : null }),
   },
   // The Games panel (BACKLOG #41): the best of each wait game, install-wide. main keeps them (host/game-scores.js) and refuses
   // anything but one of the three games and a whole count.

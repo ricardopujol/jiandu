@@ -7,6 +7,7 @@
  * Repo-scanning, so deliberately NOT in Stryker's command.
  */
 const test = require('node:test');
+const { rendererSource } = require('./renderer-source');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
@@ -69,7 +70,7 @@ test('startSession refuses to spawn claude while a sentinel exists or after this
   const b = block('function startSession() {', '\n}\n');
   const check = b.indexOf('killSwitch.check();');
   const refuse = b.indexOf('if (killStop.state() !== null) {');
-  const spawn = b.indexOf('const spawnPty = () => pty.spawn(');
+  const spawn = b.indexOf('const spawnPty = () => {');
   assert.ok(check !== -1 && refuse !== -1 && spawn !== -1);
   assert.ok(check < refuse && refuse < spawn, 'checked, then refused, then (only otherwise) spawned');
   const refusal = b.slice(refuse, b.indexOf('\n  }\n', refuse));
@@ -145,7 +146,7 @@ test('sayInTab writes into the headless screen (replayed on attach) and to every
 
 // --- the window's half: the diagnostics pane says it (app/renderer.js) ------------------------------------------------
 
-const RENDERER = fs.readFileSync(path.join(__dirname, '..', 'app', 'renderer.js'), 'utf8').replace(/\r\n/g, '\n');
+const RENDERER = rendererSource();
 
 test('the renderer logs the stop in the diagnostics pane, from the frame and from the hello, once per stop', () => {
   const at = RENDERER.indexOf('function noteKillSwitch(stop) {');
