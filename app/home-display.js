@@ -9,6 +9,8 @@
  *                          page's own state (H-PR3): the card asking "Stop 2 sessions in viral? Stop / Cancel" (H8, no popup), the
  *                          open New lane form (a type prefix and a name), and each card's last note ("Stopped 2 sessions.")
  *   summaryText(summary)   "2 open · 1 needs you"
+ *   movingCountText(n)     the Machine tab's line (#213 V1, V4, V6): "2 windows have a moving background now.", '' for no real count
+ *   (start also wires the tab row, Projects and Machine, and the Machine tab's "Pause video backgrounds in every window" switch)
  *   usedText(t, now)       "used 5 min ago", '' for no time (never "0")
  *   clickTarget(el)        { action, key, lane? } for a card's button or lane, else null
  *   start(document, home)  wires the page to the preload's bridge (window.home: onModel, act); paints each band's still (loadStill)
@@ -65,6 +67,13 @@ function stateText(c) {
     return `${n} session${n === 1 ? '' : 's'}, no window`;
   }
   return 'closed';
+}
+
+// #213 V1: the Machine tab's count line. Only a real count is said; anything else is no line (never a 0 that is not known).
+function movingCountText(n) {
+  if (!isCount(n)) return '';
+  if (n === 0) return 'No window has a moving background now.';
+  return n === 1 ? '1 window has a moving background now.' : `${n} windows have a moving background now.`;
 }
 
 function summaryText(s) {
@@ -477,9 +486,71 @@ function start(doc, home, { loadStill: makeStill = loadStill } = {}) {
     return wanted;
   }
   const focusName = (key) => { const n = nodeOf(key); const input = n && n.querySelector('input[data-field="name"]'); if (input) input.focus(); };
+  // #213 V1: the tab row (Projects, the default; Machine) and the Machine tab's switch. Which tab shows is the page's own; the switch
+  // shows main's state, asks main, and is put back to main's state when main says no. One ask at a time; a push that lands while one
+  // is out does not move the switch under the click.
+  const tabs = [...doc.querySelectorAll('#tabs [role="tab"]')];
+  function showTab(id) {
+    for (const t of tabs) {
+      const on = t.getAttribute('data-tab') === id;
+      t.setAttribute('aria-selected', on ? 'true' : 'false');
+      t.tabIndex = on ? 0 : -1;
+      const panel = doc.getElementById(t.getAttribute('aria-controls'));
+      if (panel) panel.hidden = !on;
+    }
+    if (doc.body) doc.body.setAttribute('data-tab', id);
+  }
+  for (const t of tabs) t.addEventListener('click', () => showTab(t.getAttribute('data-tab')));
+  const tabRow = doc.getElementById('tabs');
+  if (tabRow) {
+    // the WAI-ARIA tab row keys: the arrows move (and wrap), Home and End go to the first and the last tab (Miguel G5)
+    tabRow.addEventListener('keydown', (e) => {
+      const at = tabs.findIndex((t) => t.getAttribute('aria-selected') === 'true');
+      const to = { ArrowRight: at + 1, ArrowLeft: at + tabs.length - 1, Home: 0, End: tabs.length - 1 }[e.key];
+      if (typeof to !== 'number') return;
+      const next = tabs[to % tabs.length];
+      if (!next) return;
+      e.preventDefault();
+      showTab(next.getAttribute('data-tab'));
+      next.focus();
+    });
+  }
+  const pauseSwitch = doc.getElementById('pause-videos');
+  const countLine = doc.getElementById('moving-count');
+  const machineNote = doc.getElementById('machine-note');
+  let machine = null;            // main's last word: { videosPaused, movingWindows } or null
+  let asking = false;
+  function paintMachine() {
+    if (countLine) {
+      const text = movingCountText(machine && machine.movingWindows);
+      countLine.textContent = text;
+      countLine.hidden = !text;
+    }
+    if (!pauseSwitch || asking) return;
+    pauseSwitch.disabled = machine === null;
+    pauseSwitch.checked = !!machine && machine.videosPaused === true;
+  }
+  if (pauseSwitch) {
+    pauseSwitch.addEventListener('change', () => {
+      if (asking) return;
+      const on = pauseSwitch.checked === true;
+      asking = true;
+      pauseSwitch.disabled = true;
+      if (machineNote) machineNote.textContent = '';
+      Promise.resolve(home.act({ action: 'videos-paused', on })).then((r) => r, () => null).then((r) => {
+        asking = false;
+        if (r && r.ok === true) { pauseSwitch.disabled = false; return; }
+        if (machineNote) machineNote.textContent = `The pause was not set: ${r && typeof r.error === 'string' && r.error ? r.error : 'no answer'}.`;
+        paintMachine();
+      });
+    });
+  }
+
   home.onModel((p) => {
     last = p;
     render();
+    machine = p && p.machine && typeof p.machine === 'object' ? p.machine : null;
+    paintMachine();
     summary.textContent = summaryText(p && p.summary);
     // the first payload sets the box to main's filter, so the two agree (PR #263 Dexter 1); a later one never fights the typing
     if (first) { first = false; if (p && typeof p.filter === 'string') box.value = p.filter; }
@@ -612,7 +683,7 @@ function start(doc, home, { loadStill: makeStill = loadStill } = {}) {
   doc.getElementById('choose').addEventListener('click', () => home.act({ action: 'choose-folder' }));
 }
 
-const API = { cleanupHtml, cardsHtml, summaryText, usedText, stateText, clickTarget, start, hexOf, stillBox, loadStill, STILL_AT, STILL_W, STILL_H,
+const API = { cleanupHtml, cardsHtml, summaryText, movingCountText, usedText, stateText, clickTarget, start, hexOf, stillBox, loadStill, STILL_AT, STILL_W, STILL_H,
   STILL_SPARE_BYTES, MAX_DARKNESS, HOME_STATUS };
 
 if (typeof module !== 'undefined' && module.exports) module.exports = API;

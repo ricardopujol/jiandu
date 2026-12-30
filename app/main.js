@@ -56,6 +56,7 @@ const { registerLayoutHandlers, watchLayout, LAYOUT_KEY, TREE_NAMES, PRESET_NAME
 const { registerFontHandlers, FONT_NAMES, uiFontScript, readFontSettings } = require('./fonts-bridge');
 const { registerChromeHandlers, watchChromeSettings, CHROME_KEY } = require('./window-chrome-bridge');
 const { registerPlaybackHandlers } = require('./playback-bridge');
+const { createVideoPause } = require('./video-pause');
 const { registerLeanHandlers, createLeanUnit, PUSH_CHANNEL: LEAN_PUSH, FACES_PUSH: LEAN_FACES_PUSH } = require('./lean-bridge');
 const { createLean, unionDismissed } = require('./lean-state');
 const { NO_PORT_ERROR } = require('./tab-shell');
@@ -552,9 +553,20 @@ const worktreeCleanup = createWorktreeCleanup({
   log: (l) => console.log(l),
   onChange: () => { if (homeWindow.isOpen()) homeController.syncSoon(); },
 });
+// #213 (documentation/DESIGN_ROUND_2026-12-22.md Lane 3): "Pause video backgrounds in every window", set only from Home's Machine tab.
+// ONE state for the app's life and never saved (V3: every start plays videos). A change goes to every project window on the playback
+// push (each video background holds its first frame); a window opened later reads it at its page's first ask. Home is not pushed
+// from here: the only setter is Home's own ask, and the controller publishes once after it (Miguel G2: this pushed it twice).
+const videoPause = createVideoPause({
+  onChange: () => {
+    if (playback) playback.recheck();
+  },
+});
 const homeController = createHomeController({
   record: homeRecord,
   cleanup: worktreeCleanup,
+  machine: { videosPaused: () => videoPause.get(), setVideosPaused: (on) => videoPause.set(on),
+    movingWindows: () => (playback ? playback.movingWindows() : null) },
   readRecents: () => readRecentsOffThread({ projectsDir: readSeams(process.env).projectsDir || undefined, limit: HOME_RECENTS }),
   // each LIVE project window's tabs, needs and lanes (app/home-controller.js windowFacts; a dead registered window is closed: Dexter 8)
   windows: () => windowFacts(registry.list(), needsYouKeys),
@@ -1035,7 +1047,11 @@ function registerIpc() {
 
   // Backlog #34: the background video plays only while the window is on screen and on mains.
   // Main reports the facts only it knows (minimised, hidden, on battery); the page decides. One registration; each window is watched.
-  playback = registerPlaybackHandlers({ ipcMain, powerMonitor, isSender: isTabView, winOf: (sender) => { const p = viewOwner(sender); return p ? p.win : null; } });
+  // #213 V2: main's video pause rides on the same push (app/video-pause.js). V6: each page reports whether it shows a moving background;
+  // a change in how many windows do is pushed to Home, whose Machine tab counts them.
+  playback = registerPlaybackHandlers({ ipcMain, powerMonitor, isSender: isTabView, winOf: (sender) => { const p = viewOwner(sender); return p ? p.win : null; },
+    onMovingChange: () => { if (homeWindow.isOpen()) homeController.syncSoon(); },
+    videosPaused: () => videoPause.get() });
   registry.forEach(watchPlayback);      // a window made before this ran (every later one is watched from its onWindowCreated)
 
   // Lean mode (BACKLOG #62): each window's own state, told to that window's tab pages and strip (app/lean-bridge.js createLeanUnit, made

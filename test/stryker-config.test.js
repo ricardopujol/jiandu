@@ -563,3 +563,10 @@ test('the modules the 2026-10-18, 10-26 and 11-27 audits found missing are mutat
     for (const t of tests) assert.ok(cmd.includes(`test/${t}.test.js`), `test/${t}.test.js is in the command`);
   }
 });
+
+test('the video pause (#213) is mutated, with its own tests in the command (Miguel G1, PR #293)', () => {
+  // Same blind spot as above: a new module is invisible to the scan until it's in `mutate`.
+  const cmd = conf.commandRunner.command.split(/\s+/);
+  assert.ok(conf.mutate.includes('app/video-pause.js'), 'app/video-pause.js is in mutate');
+  assert.ok(cmd.includes('test/video-pause.test.js'), 'test/video-pause.test.js is in the command');
+});
