@@ -55,6 +55,16 @@ test('the page holds every element the renderer wires', () => {
   assert.match(HTML, /<textarea id="chat-input"/, 'a textarea: model text never goes near it as HTML, and Shift+Enter is a new line');
 });
 
+// The look itself (widths, sides, no gutter, every scheme's colours, contrast) is measured in a real window by verify/probe-chat-view.js;
+// these only pin the wiring no probe step names (PR #295 Miguel L7: kept to the minimum).
+test('#208 #206: one scheme class on #chat-view, and the working line gets its task from the chat and the CLI\'s status', () => {
+  const cls = (HTML.match(/<div id="chat-view" class="([^"]*)"/) || [])[1];
+  assert.strictEqual(cls, 'bubbles-solid', 'R1 decided 2026-12-23: Ricardo picked "A" (Claude black, him white)');
+  for (const alt of ['bubbles-glass', 'bubbles-line']) assert.match(HTML, new RegExp(`#chat-view\\.${alt}\\s*\\{`), `${alt} stays a one-class alternative`);
+  assert.match(RENDERER, /doing: chatData\.doing, program: programRoot/);
+  assert.match(RENDERER, /msg\.type === 'chat-doing'/, 'the small task frame (PR #295 Miguel I1)');
+});
+
 test('the chat sits over the terminal, below the banners and the lock overlay, and never changes the terminal\'s size', () => {
   const css = HTML.slice(HTML.indexOf('#chat-view {'), HTML.indexOf('#chat-view {') + 300);
   assert.match(css, /position: absolute; inset: 0; z-index: 14;/);

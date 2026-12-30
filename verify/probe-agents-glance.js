@@ -124,6 +124,11 @@ app.whenReady().then(async () => {
       ' const out = { faces: getComputedStyle(document.getElementById("agents-glance")).display, hit: !!hit && hit.closest("#chat-show-tools") !== null, w: b.width };' +
       ' v.hidden = was; document.body.classList.remove("chat-on"); return out; })())'));
     check('Miguel 5: with the chat view on, no faces over it and "Show tool lines" is clickable', chat.faces === 'none' && chat.hit && chat.w > 0, chat);
+    // With develop's new-model offer (#291) up, alone and under the terminal bar, the faces are not covered by it.
+    const offer = JSON.parse(await js('JSON.stringify((() => { const o = document.getElementById("model-offer"); const was = o.hidden; const bar = document.body.classList.contains("bar-open"); o.hidden = false;' +
+      ' const gap = (open) => { document.body.classList.toggle("bar-open", open); return Math.round(document.getElementById("agents-glance").getBoundingClientRect().top - o.getBoundingClientRect().bottom); };' +
+      ' const out = { alone: gap(false), underBar: gap(true) }; o.hidden = was; document.body.classList.toggle("bar-open", bar); return out; })())'));
+    check('the faces sit below the new-model offer, with and without the terminal bar', offer.alone >= 0 && offer.underBar >= 0, offer);
     // Miguel 9: the faces box itself takes no click; a face does.
     const pe = JSON.parse(await js('JSON.stringify({ box: getComputedStyle(document.getElementById("agents-glance")).pointerEvents, face: getComputedStyle(document.querySelector("#agents-glance .glance-face")).pointerEvents })'));
     check('Miguel 9: the faces box lets clicks through, a face does not', pe.box === 'none' && pe.face === 'auto', pe);

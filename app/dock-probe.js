@@ -752,6 +752,19 @@ function install() {
           copyButtons: [...log.querySelectorAll('.chat-copy')].map(b => ({ label: b.getAttribute('aria-label'), text: b.textContent })),
           logText: log.textContent, term: { cols: term.cols, rows: term.rows }, resizeSends,
           rootRect: rectOf(root), termRect: rectOf(document.getElementById('term')),
+          // #206 the working line's text; #208 each bubble's box and look against the log's; #191 the log's scrollbar gutter (0 = none drawn)
+          workingText: document.getElementById('chat-working').textContent,
+          // ...and, PR #295 Miguel I2, what is inside it: a code block's text and fill, a link's colour, a Copy button's hover colour rule
+          bubbleBoxes: [...log.querySelectorAll('.chat-user, .chat-claude')].map(b => {
+            const s = getComputedStyle(b);
+            const pre = b.querySelector('.chat-pre');
+            const box = b.querySelector('.chat-codeblock');
+            const link = b.querySelector('.chat-link');
+            return { cls: b.className, rect: rectOf(b), bg: s.backgroundColor, bgImage: s.backgroundImage, color: s.color, blur: s.backdropFilter,
+              pre: pre ? { color: getComputedStyle(pre).color, boxBg: getComputedStyle(box).backgroundColor } : null,
+              link: link ? getComputedStyle(link).color : null, hoverText: s.getPropertyValue('--text').trim() };
+          }),
+          logRect: rectOf(log), logGutter: log.offsetWidth - log.clientWidth, logScrollbarWidth: getComputedStyle(log).scrollbarWidth, viewClass: root.className,
           // #171: what the chat paints over the background, and whether the live terminal's pixels are seen
           rootBg: getComputedStyle(root).backgroundColor, termOpacity: getComputedStyle(document.getElementById('term')).opacity,
           hasBg: document.body.classList.contains('has-bg'), lookMode: document.documentElement.getAttribute('data-look-mode'),
@@ -767,6 +780,24 @@ function install() {
         if (a.what === 'clearInput') { document.getElementById('chat-input').value = ''; return JSON.stringify({ ok: true }); }
         if (a.what === 'key') { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'H', code: 'KeyH', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true })); return JSON.stringify({ ok: true }); }
         // PR #233 F11 / F13: put the conversation at its bottom; take the keyboard out of the chat's type box (as a click on its text does)
+        // PR #295: try a bubble scheme (R1's A / B / C are one class on #chat-view); show the no-picture fallback by taking the picture
+        // classes off for one look (put back with noBg: false); a key pressed in the type box, as the keyboard sends it (R8)
+        if (a.what === 'scheme') { if (!/^bubbles-(glass|solid|line)$/.test(String(a.cls))) return JSON.stringify({ ok: false }); document.getElementById('chat-view').className = a.cls; return JSON.stringify({ ok: true }); }
+        if (a.what === 'noBg') {
+          const b = document.body;
+          if (a.on === true) { b.dataset.probeBgClasses = ['has-bg', 'has-custom-bg'].filter(c => b.classList.contains(c)).join(' '); b.classList.remove('has-bg', 'has-custom-bg'); }
+          else if (typeof b.dataset.probeBgClasses === 'string') { for (const c of b.dataset.probeBgClasses.split(' ').filter(c => c !== '')) b.classList.add(c); delete b.dataset.probeBgClasses; }
+          return JSON.stringify({ ok: true, hasBg: b.classList.contains('has-bg') });
+        }
+        if (a.what === 'inputKey') {
+          const input = document.getElementById('chat-input');
+          const l = document.getElementById('chat-log');
+          input.focus();
+          const before = l.scrollTop;
+          const ev = new KeyboardEvent('keydown', { key: String(a.key), ctrlKey: a.ctrl === true, bubbles: true, cancelable: true });
+          const handled = !input.dispatchEvent(ev);
+          return JSON.stringify({ ok: true, handled, before, after: l.scrollTop, max: l.scrollHeight - l.clientHeight, active: document.activeElement && document.activeElement.id });
+        }
         if (a.what === 'scrollBottom') { const l = document.getElementById('chat-log'); l.scrollTop = l.scrollHeight; return JSON.stringify({ ok: true }); }
         if (a.what === 'blur') { if (document.activeElement) document.activeElement.blur(); return JSON.stringify({ ok: true, active: document.activeElement ? document.activeElement.tagName : null }); }
         // #172: a wheel over the conversation, as a mouse sends it; `cancelled` is whether the page's handler stopped Chromium's own zoom
@@ -1581,8 +1612,12 @@ function install() {
           barVisible: visible(document.getElementById('terminal-bar')),
           webgl: !!webglAddon, termRect: rectOf(document.getElementById('termwrap')), page: { width: window.innerWidth, height: window.innerHeight },
           buffer: { length: buf.length, baseY: buf.baseY, cols: term.cols, rows: term.rows },
-          bg: { cssImage: bgEl.style.backgroundImage, still: bgStillEl ? { width: bgStillEl.width, height: bgStillEl.height } : null,
-            video: bgVideoEl ? { paused: bgVideoEl.paused, currentTime: bgVideoEl.currentTime } : null, hasBg: document.body.classList.contains('has-bg') },
+          // #226 L1: what #bg PAINTS (the computed image and colour, the veil's display) and the video's file, so lean's colour
+          // and its unloaded video are measured, not assumed
+          bg: { cssImage: bgEl.style.backgroundImage, shownImage: getComputedStyle(bgEl).backgroundImage, colour: getComputedStyle(bgEl).backgroundColor,
+            veilDisplay: getComputedStyle(bgEl, '::after').display,
+            video: bgVideoEl ? { paused: bgVideoEl.paused, currentTime: bgVideoEl.currentTime, src: bgVideoEl.getAttribute('src'), readyState: bgVideoEl.readyState,
+              shown: getComputedStyle(bgVideoEl).display !== 'none' } : null, hasBg: document.body.classList.contains('has-bg') },
           look: { accent: cs.getPropertyValue('--accent').trim(), bg: cs.getPropertyValue('--bg').trim(), text: cs.getPropertyValue('--text').trim() },
           termTheme: term.options.theme ? { background: term.options.theme.background || null, foreground: term.options.theme.foreground || null } : null,
           typedFocus: !!(term.element && term.element.contains(document.activeElement)), focusId: (document.activeElement && document.activeElement.id) || '',
@@ -1603,6 +1638,9 @@ function install() {
             muted: v.muted, loop: v.loop, src: v.getAttribute('src'), rect: rectOf(v) } : null,
           hasBg: document.body.classList.contains('has-bg'), hasCustomBg: document.body.classList.contains('has-custom-bg'),
           bgImage: document.getElementById('bg').style.backgroundImage,
+          // #213 V4: the pause's canvas still of an animated picture (renderer.js paintBackgroundImage), or null
+          still: bgStillEl ? { width: bgStillEl.width, height: bgStillEl.height, shown: getComputedStyle(bgStillEl).display !== 'none' } : null,
+          imageHeld: bgImageHeld,
           veil: parseFloat(getComputedStyle(document.getElementById('bg'), '::after').opacity),
           note: note ? note.textContent : null, error: err ? err.textContent : null,
           paused: (() => { const p = document.getElementById('style-bg-paused'); return p && !p.hidden ? p.textContent : null; })(),

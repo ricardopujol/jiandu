@@ -59,9 +59,13 @@ test('the env is otherwise what host.js built before: a claude session is marked
 test('#74 F2: host.js hands pty.spawn the env from ptyEnv, and it is the only pty.spawn in host/', () => {
   const strip = (src) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
   const host = strip(fs.readFileSync(path.join(__dirname, '..', 'host', 'host.js'), 'utf8'));
-  const at = host.indexOf('pty.spawn(');
+  // PR #291 Dexter r2 R2-3: the env is built once in spawnPty, the model guard reads it, and that same object is what pty.spawn gets.
+  const at = host.indexOf('const spawnPty = () => {');
   assert.ok(at > 0);
-  assert.match(host.slice(at, at + 600), /env: ptyEnv\(\{ kind: SHELL \? 'shell' : SIDE \? 'side' : 'branch'/);
+  const spawn = host.slice(at, host.indexOf('pty.spawn(', at) + 600);
+  assert.match(spawn, /const env = ptyEnv\(\{ kind: SHELL \? 'shell' : SIDE \? 'side' : 'branch'/);
+  assert.match(spawn, /return spawnPtyWith\(env\);/);
+  assert.match(spawn, /const spawnPtyWith = \(env\) => pty\.spawn\([\s\S]*?\n\s*env,\r?\n/);
   const dir = path.join(__dirname, '..', 'host');
   const spawns = fs.readdirSync(dir).filter(f => f.endsWith('.js'))
     .flatMap(f => (strip(fs.readFileSync(path.join(dir, f), 'utf8')).match(/\bpty\.spawn\(/g) || []).map(() => f));

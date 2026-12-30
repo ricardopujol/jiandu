@@ -2710,6 +2710,8 @@ function shortcutFor(input) {
   // Layout pass L1 (#1): only the terminal shows. Main's, so it works from any
   // tab view and the key never reaches the pty.
   if (key === 'f' && input.shift) return 'focus-mode';
+  // DESIGN_MODEL_OFFER.md K8: the model menu, the only way to it in focus mode. Ctrl+M alone is Enter to a terminal.
+  if (key === 'm' && input.shift) return 'model-menu';
   return null;
 }
 
@@ -2861,6 +2863,9 @@ async function handleProbeCommand(line, api, expectedToken) {
       case 'homeFocus':
         if (typeof cmd.key !== 'string' || !cmd.key || typeof cmd.act !== 'string' || !cmd.act) return { ok: false, error: 'homeFocus needs a key and an act' };
         return await api.homeFocus(cmd.key, cmd.act);
+      case 'homeMachine':
+        if (cmd.tab !== undefined && cmd.tab !== 'projects' && cmd.tab !== 'machine') return { ok: false, error: 'homeMachine tab is projects or machine' };
+        return await api.homeMachine({ tab: cmd.tab || null, toggle: cmd.toggle === true });
       case 'reader-unsaved':
         if (typeof cmd.key !== 'string' || !cmd.key || typeof cmd.path !== 'string' || !cmd.path) return { ok: false, error: 'reader-unsaved needs a key and a path' };
         return await api.readerUnsaved(cmd.key, cmd.path);

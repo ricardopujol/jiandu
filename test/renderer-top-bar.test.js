@@ -112,6 +112,18 @@ test('the chosen accent is the one source: cursor, strip report and live preview
   assert.strictEqual((JS.match(/setProperty\('--model-accent'/g) || []).length, 1);
 });
 
+test('every applied look tells the strip its app and text colours, for focus mode\'s row (C3/C12, Miguel Y2)', () => {
+  // Without this call the focus row falls back to the strip's own colour and nothing else would fail.
+  const apply = fnBody('applyTheme');
+  const chrome = apply.indexOf('const c = theme.chrome');
+  const report = apply.search(/reportFrameToStrip\(c\)/);
+  assert.ok(report !== -1, 'applyTheme must report the look\'s frame colours to the strip');
+  assert.ok(chrome !== -1 && chrome < report, 'it reports the look\'s own chrome colours');
+  const fn = fnBody('reportFrameToStrip');
+  assert.match(fn, /if \(key === lastReportedFrame\) return;/, 'sent only when bg or text changed');
+  assert.match(fn, /window\.harness\.reportFrame\(bg, text\)/);
+});
+
 test('the cursor goes to end-of-line BEFORE Ctrl-U (Dexter r2 N1)', () => {
   // MEASURED live: Ctrl-U deletes only back to the cursor. With the cursor at
   // Home it deleted nothing, and a `sonnet` click submitted

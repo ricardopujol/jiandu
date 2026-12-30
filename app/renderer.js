@@ -1333,8 +1333,7 @@ const usageGesture = () => { usageGestureAt = Date.now(); };
 const usageGestureLive = () => layoutLoaded && helloSeen && Date.now() - usageGestureAt < 1500;
 let uncountedReveal = false;     // true only while canvasDock's reveal draws: whatever gesture came before, that show is Claude's, not a use
 let hostControls = null;         // the control types the attached host's hello lists; null until it has said (an old host lists no 'lean')
-let leanNight = false;           // a /bedtime night is going in any tab, main's word with the lean state: an animated background never plays then
-let windowFocused = null;        // main's word on whether this window has the keyboard focus; null until it has said (unknown holds still)
+let windowFocused = null;        // main's word on whether this window has the keyboard focus; null until it has said (unknown: the map stays still)
 let leanOn = false;              // lean mode, BACKLOG #62: the whole window is terminal-only; main's word, see the lean block below
 let layoutPushes = 0;            // layouts pushed to this window by main: the probe counts the store writes with it
 
@@ -3603,6 +3602,12 @@ window.addEventListener('DOMContentLoaded', () => {
       renderModels();
     }).catch(() => {});
   }
+  // DESIGN_MODEL_OFFER.md: the CLI's model catalogue (real names in the menu, the new-model offer), read by main at
+  // launch and pushed again when the file changes or another window says Not now.
+  if (window.harness && window.harness.modelOffer) {
+    window.harness.modelOffer.onUpdate(applyModelOffer);
+    refreshModelOffer();
+  }
   // The layout: drawn at once from this window's old settings, then from the
   // stored global layout once main answers (see loadLayout).
   //
@@ -4087,6 +4092,7 @@ function applyTheme(theme) {
   // default (the theme's dark label) must come back, not a stale override.
   if (c.onAccent) root.setProperty('--on-accent', c.onAccent);
   else root.removeProperty('--on-accent');
+  reportFrameToStrip(c);
   paintPlainColour(theme);
   // FF12 tints the cursor and --model-accent from the theme. The line above
   // term.options.theme = ... REPLACED the tinted cursor, and a look changed
@@ -5784,17 +5790,19 @@ function flourish(milestone) {
 // `kind` (backlog #34): 'video' draws a muted looping <video> inside #bg, under the
 // same veil; anything else is the CSS background image it always was.
 let bgVideoEl = null;       // the <video> in #bg, or null
-let bgImageUrl = null;      // the image shown as #bg's CSS background (or stilled in lean mode), or null
-let bgStillEl = null;       // lean mode: the <canvas> holding a GIF background's first frame, or null
-let bgImageHeld = false;    // the image layer is currently showing its captured still (lean and not allowed to move)
+let bgImageUrl = null;      // the image shown as #bg's CSS background (or stilled while paused), or null
+let bgImageAnimated = null; // V7: the host's reading of that picture's content: true moves, false still, null not known
+let bgStillEl = null;       // #213 V4, while paused: the <canvas> holding an animated picture's first frame, or null
+let bgImageHeld = false;    // the image layer is currently showing its captured still
 let bgStillToken = 0;       // a newer background paint cancels an older still's late load
-let failedBgUrl = null;     // a video the engine refused: not retried until the file changes
+let failedBgUrl = null;    // a video the engine refused: not retried until the file changes
 
 // What the video's play rule is fed (app/bg-media-display.js shouldPlay). `visible` joins the
 // page's own visibility with main's hidden flag; the battery and the minimised flag come from main
-// only and stay null (unknown) until it has said.
+// only and stay null (unknown) until it has said. `videosPaused` is main's own state (Jiandu Home's
+// Machine tab, #213): false until main says, which is what every start is (V3).
 const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
-const bgPlayback = { pageVisible: document.visibilityState === 'visible', hidden: null, minimised: null, onBattery: null };
+const bgPlayback = { pageVisible: document.visibilityState === 'visible', hidden: null, minimised: null, onBattery: null, videosPaused: false };
 
 function backgroundPlaybackState() {
   return {
@@ -5802,14 +5810,28 @@ function backgroundPlaybackState() {
     minimised: bgPlayback.minimised,
     onBattery: bgPlayback.onBattery,
     reducedMotion: reducedMotionQuery.matches,
-    lean: leanHeld(),   // BACKLOG #62: lean mode holds a video on its first frame, except while focused and no night (Ricardo's rule)
+    videosPaused: bgPlayback.videosPaused,   // #213 V2: every video background holds its first frame
+    lean: leanOn,   // #226 L1: no video at all while lean (unloaded; renderer.html paints the lean colour)
   };
 }
 
 function syncBackgroundPlayback() {
   bgPlayback.pageVisible = document.visibilityState === 'visible';
   if (bgVideoEl) bgMedia.applyPlayback(bgVideoEl, backgroundPlaybackState());
+  syncBackgroundImage();
   showPausedNote();
+  reportMoving();
+}
+
+// V6 (Dexter 3, 4): this page tells main whether it shows a moving background now, for Jiandu Home's count (app/playback-bridge.js):
+// a video it has (a refused one is removed) or a picture that may animate; lean shows neither. Only a change is sent.
+let movingReported = null;
+function reportMoving() {
+  if (!window.harness || !window.harness.playback || typeof window.harness.playback.report !== 'function') return;
+  const moving = bgMedia.movesNow({ lean: leanOn, video: !!bgVideoEl, imageAnimates: bgImageUrl ? bgImageAnimated : false });
+  if (moving === movingReported) return;
+  movingReported = moving;
+  window.harness.playback.report(moving);
 }
 
 // Why a video background is standing still, in the Style tab: only while there IS a
@@ -5832,6 +5854,7 @@ if (window.harness && window.harness.playback) {
     bgPlayback.hidden = s.hidden === true ? true : s.hidden === false ? false : null;
     bgPlayback.minimised = s.minimised === true ? true : s.minimised === false ? false : null;
     bgPlayback.onBattery = s.onBattery === true ? true : s.onBattery === false ? false : null;
+    bgPlayback.videosPaused = s.videosPaused === true;
     syncBackgroundPlayback();
   };
   window.harness.playback.onChange(takePlayback);
@@ -5845,10 +5868,12 @@ function removeBackgroundVideo() {
   bgVideoEl.remove();
   bgVideoEl = null;
   showPausedNote();
+  reportMoving();
 }
 
 function showBackgroundVideo(url) {
-  if (bgVideoEl && bgVideoEl.getAttribute('src') === url) return;      // same file: keep its place in the loop
+  // same file: keep its place in the loop (an unloaded one, lean, keeps its file in data-bg-src: bg-media-display 'unload')
+  if (bgVideoEl && (bgVideoEl.getAttribute('src') || bgVideoEl.dataset.bgSrc) === url) return;
   removeBackgroundVideo();
   const bgEl = document.getElementById('bg');
   const el = document.createElement('video');
@@ -5861,8 +5886,8 @@ function showBackgroundVideo(url) {
   el.addEventListener('loadeddata', syncBackgroundPlayback);
   el.addEventListener('error', () => {
     // Codec or corruption: say so quietly in the Style tab and show NO background -- never a
-    // black or frozen frame. The file stays; a different one is tried afresh.
-    if (el !== bgVideoEl) return;
+    // black or frozen frame. The file stays; a different one is tried afresh. An unloaded video (lean: no src) is not a broken one.
+    if (el !== bgVideoEl || !el.getAttribute('src')) return;
     const note = bgMedia.unplayableNote(el.error);
     failedBgUrl = url;
     clearBackgroundLayer();
@@ -5898,6 +5923,15 @@ function paintPlainColour(theme) {
   const hex = plainColourOn ? bgMedia.plainColourOf(theme) : null;
   if (hex) root.setProperty('--plain-colour', hex);
   else root.removeProperty('--plain-colour');
+  paintLeanColour(theme);
+}
+// #226 L1 (Ricardo's "A": the flat app colour; V5): the colour lean paints on #bg, through Plain colour's readability guard (app/bg-media-display.js leanColourOf). Set
+// whether or not lean is on, so turning lean on needs no repaint; renderer.html's own mix is the fallback for no theme.
+function paintLeanColour(theme) {
+  const root = document.documentElement.style;
+  const hex = bgMedia.leanColourOf(theme);
+  if (hex) root.setProperty('--lean-colour', hex);
+  else root.removeProperty('--lean-colour');
 }
 function applyPlainColour() {
   removeBackgroundVideo();
@@ -5913,7 +5947,7 @@ function applyPlainColour() {
   }
 }
 
-function applyBackground(filePath, { custom = false, version = '', kind = 'image' } = {}) {
+function applyBackground(filePath, { custom = false, version = '', kind = 'image', animated = null } = {}) {
   if (!filePath) return;
   const url = bgMedia.fileUrl(filePath, version);
   const media = bgMedia.mediaFor({ kind, url });
@@ -5922,6 +5956,7 @@ function applyBackground(filePath, { custom = false, version = '', kind = 'image
   if (!media) return;
   if (media.tag === 'video' && url === failedBgUrl) return;     // already known not to play
   failedBgUrl = null;
+  bgImageAnimated = media.tag === 'video' ? null : animated;
   if (media.tag === 'video') {
     paintBackgroundImage(null);
     showBackgroundVideo(media.attrs.src);
@@ -5946,25 +5981,29 @@ function applyBackground(filePath, { custom = false, version = '', kind = 'image
   }
 }
 
-// The background IMAGE layer. Normally the CSS background; while lean, a GIF/APNG is replaced by a canvas holding its
-// first frame (a CSS background GIF keeps decoding and compositing frame after frame). A canvas, not a blob: URL: the
-// page's CSP admits no blob:/data: image, and a canvas that is only displayed is never read back, so file: taint is moot.
+// The background IMAGE layer: #bg's CSS background. While lean, renderer.html sets it to none (#226 L1: the lean colour, no
+// picture), so a GIF/APNG is neither drawn nor decoded then; leaving lean shows it again from this same style.
+// While the pause from Jiandu Home is on (#213 V4), a picture that may animate is replaced by a canvas holding its first frame
+// (a CSS background GIF keeps decoding and compositing frame after frame). A canvas, not a blob: URL: the page's CSP admits no
+// blob:/data: image, and a canvas that is only displayed is never read back, so file: taint is moot.
 function clearBackgroundStill() {
   bgStillToken += 1;
   if (bgStillEl) { bgStillEl.remove(); bgStillEl = null; }
 }
+// V7: held when it moves or is not known (the safe side); a picture the host read as still is never replaced
+const imageHeldNow = () => bgMedia.holdsImage(backgroundPlaybackState(), bgImageAnimated !== false);
 function paintBackgroundImage(url) {
   const bgEl = document.getElementById('bg');
   clearBackgroundStill();
   bgImageUrl = url;
-  if (!url) { bgEl.style.backgroundImage = ''; return; }
-  bgImageHeld = leanHeld() && leanDisplay.mayAnimate(url);
-  if (!bgImageHeld) { bgEl.style.backgroundImage = `url("${url}")`; return; }
+  reportMoving();
+  bgImageHeld = !!url && imageHeldNow();
+  if (!bgImageHeld) { bgEl.style.backgroundImage = url ? `url("${url}")` : ''; return; }
   bgEl.style.backgroundImage = '';
   const token = bgStillToken;
   const img = new Image();
   img.onload = () => {
-    if (token !== bgStillToken || !leanHeld()) return;
+    if (token !== bgStillToken || !imageHeldNow()) return;
     const c = document.createElement('canvas');
     c.className = 'bg-still';
     // a viewBox-only SVG (the generated art) reports 0: size from the window and draw into that box, so cover fills it
@@ -5977,12 +6016,16 @@ function paintBackgroundImage(url) {
   };
   img.src = url;
 }
+// The pause or lean changed: the image layer is decided again (a held still goes back to the moving picture, and the other way).
+function syncBackgroundImage() {
+  if (bgImageUrl && imageHeldNow() !== bgImageHeld) paintBackgroundImage(bgImageUrl);
+}
 
 // --- lean mode (BACKLOG #62, documentation/DESIGN_LEAN_MODE.md) --------------------------------------------------
 // Main owns ONE window-level state (app/lean-state.js) and tells every tab page; this page does what that means here:
 // only the terminal shows, every panel / poller / animation is suspended, the terminal swaps WebGL for the default
-// renderer, and a GIF or video background holds a still frame. What stays is what makes the project itself: its colours,
-// its terminal theme, a still background, the strip's tab marks and names. app/lean-display.js holds the decisions;
+// renderer, and the background is the lean colour (no picture, no video: #226 L1). What stays is what makes the project itself:
+// its colours, its terminal theme, the strip's tab marks and names. app/lean-display.js holds the decisions;
 // every suspendable thing registers a suspend/resume pair on the one registry below, so a new poller has one place to
 // say how it stops. The page keeps the terminal and the pty untouched: typing, scrollback and `claude` carry on.
 const leanBridge = window.harness && window.harness.lean;
@@ -6035,17 +6078,11 @@ function tellHostLean() {
 leanSuspender.register('summary-job', { suspend: tellHostLean, resume: tellHostLean });
 leanSuspender.register('terminal-renderer', { suspend: setTerminalRenderer, resume: setTerminalRenderer });
 
-// The background: a video holds its first frame (backgroundPlaybackState carries `lean`); a GIF becomes its first frame.
-// Ricardo's rule (2026-10-09): while lean, an animated background (video, GIF, anything that mayAnimate) PLAYS only while the window is focused
-// AND no /bedtime night is on; otherwise its captured still frame. Not lean: nothing changes. leanHeld() is that decision (lean-display).
-function leanHeld() {
-  return leanDisplay.holdStill({ lean: leanOn, focused: windowFocused, night: leanNight });
-}
-function syncLeanMotion() {
-  syncBackgroundPlayback();
-  if (bgImageUrl && (leanHeld() && leanDisplay.mayAnimate(bgImageUrl)) !== bgImageHeld) paintBackgroundImage(bgImageUrl);
-}
-leanSuspender.register('background', { suspend: syncLeanMotion, resume: syncLeanMotion });
+// The background (#226 L1, which replaces the 2026-10-09 focused-and-no-night rule): while lean there is no picture and no video.
+// renderer.html paints the lean colour and hides the image; the video is UNLOADED (backgroundPlaybackState carries `lean`:
+// bg-media-display 'unload'), so nothing decodes. Leaving lean gives the video its file back and the image its style. Focus and
+// the night no longer change the background (Miguel Y2: their re-checks went with the old rule).
+leanSuspender.register('background', { suspend: syncBackgroundPlayback, resume: syncBackgroundPlayback });
 
 // The working agents go to MAIN, which hands the tab strip the window's whole set to draw as still portraits next to the lean chip
 // (BACKLOG #62, Ricardo's option C; app/lean-faces.js, app/tab-strip.js). They come from the roster events already arriving: no polling.
@@ -6063,9 +6100,7 @@ function paintLeanFaces() {
 function applyLean(payload) {
   const s = leanDisplay.normalize(payload);
   const on = s.on;
-  const nightChanged = s.night !== leanNight;
-  leanNight = s.night;
-  if (on === leanOn) { if (nightChanged) syncLeanMotion(); return; }
+  if (on === leanOn) return;
   leanOn = on;
   mapView();                       // lean stops the map outright; leaving lean draws it again
   if (on) usage('lean:on');
@@ -6290,6 +6325,16 @@ let currentEffort = null;
 let currentTheme = null;
 let pendingModel = null;    // { kind:'model', value, startedAt } | null
 let pendingEffort = null;
+// The CLI's model catalogue as main last sent it, and the offer's state in this tab (DESIGN_MODEL_OFFER.md; see
+// renderModelOffer). Declared here, before anything that draws the top bar can run.
+let modelOfferSnap = { view: null, seen: null, dismissed: [] };
+const modelOfferClosedHere = [];
+let modelOlderOpen = false;
+let modelOfferShown = null;
+// The model-routing key names this tab's host found (hello `modelGuard`, host/model-guard.js); null: unknown. Per tab (PR #291
+// Dexter 1): a tab on a provider or a pinned alias sees fewer or none of the catalogue's names (sessionView).
+let sessionModelGuard = null;
+let modelChoicesHtml = null;    // the menu's last HTML, so an unchanged redraw writes nothing (PR #291 Miguel S9)
 // What a chip says about a switch that timed out or was never sent, until the
 // next request or NOTICE_MS.
 const tbNotices = { model: null, effort: null };
@@ -6337,6 +6382,9 @@ function renderTopBar() {
   });
   topBarDisplay({ modelEl: tbModelEl, effortEl: tbEffortEl }, state);
   applyModelAccent(state.model.family, currentTheme);
+  // The running model or a pending switch changed: the offer and the menu's tick follow it.
+  renderModelOffer();
+  if (tbModelMenu && !tbModelMenu.hidden) renderClaudeChoices();
 }
 
 // The colour cue lives on a CSS var so the header chips and the active
@@ -6363,6 +6411,18 @@ function reportAccentToStrip(theme) {
   if (typeof hex !== 'string' || hex === lastReportedAccent) return;
   lastReportedAccent = hex;
   if (window.harness && window.harness.reportAccent) window.harness.reportAccent(hex);
+}
+
+// Focus mode's tab row (DESIGN_FOCUS_COLOUR_FRAME C3/C12) is drawn by the strip page in this look's app colour and text
+// colour, so the row and this page's frame read as one band. Sent only when either changed; main keeps only #rrggbb.
+let lastReportedFrame = '';
+function reportFrameToStrip(chrome) {
+  const bg = chrome && typeof chrome.bg === 'string' ? chrome.bg : null;
+  const text = chrome && typeof chrome.text === 'string' ? chrome.text : null;
+  const key = `${bg}|${text}`;
+  if (key === lastReportedFrame) return;
+  lastReportedFrame = key;
+  if (window.harness && window.harness.reportFrame) window.harness.reportFrame(bg, text);
 }
 
 function setTopBarNotice(kind, text, isTimeout) {
@@ -6422,7 +6482,9 @@ function screenLines() {
 // the CLI offers Ctrl+Y to get it back (verify/probe-top-bar-truth.js).
 const PTY_STEP_MS = 120;
 
-function requestSwitch(kind, raw) {
+// Answers whether the command went to the typing step (false: refused before a key, the chip says why). `onRefused`
+// hears a refusal that comes later, from the typing itself.
+function requestSwitch(kind, raw, onRefused, opts) {
   const lines = screenLines();
   if (vimInsertShown(lines)) vimSeen = true;
   const plan = planSwitch({
@@ -6430,12 +6492,13 @@ function requestSwitch(kind, raw) {
     current: kind === 'model' ? currentModel() : currentEffort,
     screen: inputState(lines, { vim: vimSeen }),
     connected: !!ws && ws.readyState === WebSocket.OPEN,
+    aliasTargets: modelAliasTargets(),
     hostKind,
   });
   if (!plan.ok) {
     setTopBarNotice(kind, switchNotice({ kind, result: 'refused', notice: plan.notice }));
     renderTopBar();
-    return;
+    return false;
   }
   setTopBarNotice(kind, null);
   // Already running: the truth is broadcast only on a change, so waiting for
@@ -6457,8 +6520,23 @@ function requestSwitch(kind, raw) {
     const pending = kind === 'model' ? pendingModel : pendingEffort;
     if (request && pending === request) setPending(kind, null);
     setTopBarNotice(kind, switchNotice({ kind, result: 'refused', notice: `didn't send ${plan.command}: ${r.reason}` }));
+    if (typeof onRefused === 'function') onRefused();
     renderTopBar();
-  });
+  }, opts);
+  return true;
+}
+
+// The catalogue's `{ alias: target id }`, so a tier alias is confirmed by the model it means (app/top-bar-display.js
+// modelMatches); null with no catalogue, which keeps the family rule.
+// The catalogue as THIS tab's session sees it (app/claude-model-catalog.js sessionView): null on a provider, an
+// unknown guard or no catalogue.
+function sessionCatalogView() {
+  return claudeModelCatalog.sessionView(modelOfferSnap.view, sessionModelGuard);
+}
+
+function modelAliasTargets() {
+  const v = sessionCatalogView();
+  return v && v.aliasTargets && typeof v.aliasTargets === 'object' ? v.aliasTargets : null;
 }
 
 /**
@@ -6499,9 +6577,19 @@ function typeAndCheck(enterInsert, command, done) {
  * when it read back exactly the command. The top bar's own Enter; the wand and the Git drawer's Run /merged
  * press theirs through submitTyped (the submit gate decides), via typeCommand.
  */
-function typePlanned(enterInsert, command, done) {
+// `opts.idleOnly` (the new-model banner, PR #291 Dexter 4): the turn is looked at again right before the Enter; if one
+// started while the keys went out, the typed command is cleared, not sent into the running turn.
+function typePlanned(enterInsert, command, done, opts) {
   const input = data => send(JSON.stringify({ type: 'input', data }));
+  const idleOnly = !!(opts && opts.idleOnly);
   typeAndCheck(enterInsert, command, (r) => {
+    if (r.ok && idleOnly && sessionTurn !== 'idle') {
+      input('\x05');
+      setTimeout(() => input('\x15'), PTY_STEP_MS);
+      if (enterInsert) setTimeout(() => input('\x1b'), PTY_STEP_MS * 2);
+      done({ ok: false, reason: 'a turn started before Enter' });
+      return;
+    }
     if (r.ok) input('\r');
     done(r.ok ? r : { ok: false, reason: 'the input line changed before Enter' });
   });
@@ -6878,11 +6966,27 @@ if (wandRoot) {
 // favourited ones first -- app/models-favourites.js's pinFavouritesFirst
 // decides the order, this only rewrites the container's markup to match.
 // Rebuilt (not diffed) because there are only ever a handful of choices.
+//
+// DESIGN_MODEL_OFFER.md K2: with the CLI's catalogue, a row per tier labelled with the model its alias resolves to
+// ("Opus 5.6"), a tick on the model the tab runs, its context size and a New tag; a click sends the ALIAS, which the CLI
+// resolves to its newest (M2). The older models sit in a closed group and send their full id. With no catalogue
+// (app/claude-model-catalog.js answers null), the four aliases as before. Text only: every label is escaped.
 function renderClaudeChoices() {
   const el = document.getElementById('tb-model-choices');
   if (!el) return;
+  const rows = claudeModelCatalog.menuRows(sessionCatalogView(), { running: currentModel(), seen: modelOfferSnap.seen, now: Date.now() });
+  el.classList.toggle('has-tiers', !!rows);
+  const html = rows ? catalogueChoicesHtml(rows) : aliasChoicesHtml();
+  // PR #291 Miguel S9: a redraw that changes nothing (every top-bar paint while the menu is open) leaves the DOM alone,
+  // so a row under the pointer is not replaced mid-click.
+  if (html === modelChoicesHtml && el.innerHTML !== '') return;
+  modelChoicesHtml = html;
+  el.innerHTML = html;
+}
+
+function aliasChoicesHtml() {
   const order = pinFavouritesFirst(MODEL_CHOICES, modelFavourites.claude, (id) => id);
-  el.innerHTML = order.map((id) => {
+  return order.map((id) => {
     const starred = isFavourite(modelFavourites, 'claude', id);
     return '<span class="tb-model-choice">' +
       '<button type="button" data-model="' + escapeHtml(id) + '">' + escapeHtml(id) + '</button>' +
@@ -6892,17 +6996,120 @@ function renderClaudeChoices() {
   }).join('');
 }
 
+function catalogueChoicesHtml(rows) {
+  const tiers = pinFavouritesFirst(rows.tiers, modelFavourites.claude, (t) => t.alias);
+  const tierHtml = tiers.map((t) => {
+    const starred = isFavourite(modelFavourites, 'claude', t.alias);
+    return '<span class="tb-model-choice">' +
+      '<button type="button" data-model="' + escapeHtml(t.value) + '" title="/model ' + escapeHtml(t.value) + ' (' + escapeHtml(t.targetId) + ')">' +
+        '<span class="tbm-tick">' + (t.current ? '✓' : '') + '</span>' +
+        '<span class="tbm-name">' + escapeHtml(t.label) + '</span>' +
+        (t.isNew ? '<span class="tbm-new">New</span>' : '') +
+        (t.context ? '<span class="tbm-ctx">' + escapeHtml(t.context) + '</span>' : '') +
+      '</button>' +
+      '<button type="button" class="star' + (starred ? ' starred' : '') + '" data-star-claude="' +
+        escapeHtml(t.alias) + '" title="' + (starred ? 'unfavourite' : 'favourite') + ' ' + escapeHtml(t.label) + '">' +
+        (starred ? '★' : '☆') + '</button></span>';
+  }).join('') + rows.plain.map((p) =>
+    // An alias this session pins elsewhere (ANTHROPIC_DEFAULT_<TIER>_MODEL): by name, as before the catalogue.
+    '<span class="tb-model-choice"><button type="button" data-model="' + escapeHtml(p.value) + '" title="/model ' + escapeHtml(p.value) + '">' +
+      '<span class="tbm-tick"></span><span class="tbm-name">' + escapeHtml(p.alias) + '</span></button></span>').join('');
+  if (!rows.older.length) return tierHtml;
+  const olderHtml = rows.older.map((m) =>
+    '<button type="button" data-model="' + escapeHtml(m.value) + '" title="/model ' + escapeHtml(m.value) + '">' +
+      '<span class="tbm-tick">' + (m.current ? '✓' : '') + '</span>' +
+      '<span class="tbm-name">' + escapeHtml(m.label) + '</span>' +
+      (m.context ? '<span class="tbm-ctx">' + escapeHtml(m.context) + '</span>' : '') +
+    '</button>').join('');
+  // Kept open across a redraw (a catalogue push while the menu is up must not fold it under the pointer).
+  const open = modelOlderOpen ? ' open' : '';
+  return tierHtml + '<details class="tbm-older"' + open + '><summary>Older models</summary><div class="tbm-older-list">' + olderHtml + '</div></details>';
+}
+
+// --- the new-model offer (DESIGN_MODEL_OFFER.md M1, K4-K7) ---------------------------------------------------
+// `modelOfferSnap` is main's last answer (app/model-offer-bridge.js): `{ view, seen, dismissed }`; `view: null` is
+// "no catalogue", which shows the four aliases and no banner. Use in this tab closes the banner in this tab only
+// (`modelOfferClosedHere`); Not now closes that model id everywhere, through main's store.
+
+function applyModelOffer(snap) {
+  // No answer (main could not trust its record, PR #291 Miguel B1): keep what this page last had.
+  if (!snap || typeof snap !== 'object') return;
+  const s = snap;
+  modelOfferSnap = {
+    view: s.view && typeof s.view === 'object' ? s.view : null,
+    seen: s.seen && typeof s.seen === 'object' ? s.seen : null,
+    dismissed: Array.isArray(s.dismissed) ? s.dismissed : [],
+  };
+  renderClaudeChoices();
+  renderModelOffer();
+}
+
+function refreshModelOffer() {
+  if (!(window.harness && window.harness.modelOffer)) return;
+  window.harness.modelOffer.get().then((snap) => { if (snap) applyModelOffer(snap); }).catch(() => {});
+}
+
+function renderModelOffer() {
+  const modelOfferEl = document.getElementById('model-offer');
+  const modelOfferTextEl = document.getElementById('model-offer-text');
+  if (!modelOfferEl) return;
+  // Only the live statusLine model (PR #291 Dexter 8): the transcript's last reply is not proof of what runs now.
+  const offer = hostKind === 'shell' || pendingModel ? null : claudeModelCatalog.offerFor({
+    view: sessionCatalogView(), running: liveModel, dismissed: modelOfferSnap.dismissed,
+    turn: sessionTurn, closedHere: modelOfferClosedHere,
+  });
+  modelOfferShown = offer;
+  modelOfferEl.hidden = !offer;
+  if (offer && modelOfferTextEl) modelOfferTextEl.textContent = offer.text;
+}
+
+// Use in this tab: typed like the menu's own click (K5), `/model opus` with the session's [1m] kept. A refusal (a dialog
+// open, a draft over several lines, another command still being typed) leaves the banner up, and the chip says why.
+// Closed here BEFORE the request (PR #291 Dexter 3): typeAndCheck can refuse synchronously, calling `reopen` before
+// requestSwitch returns; pushed after, that refusal would close the banner anyway. The turn is looked at again right
+// before the Enter (`idleOnly`, Dexter 4).
+function useModelOffer(offer) {
+  const reopen = () => {
+    const i = modelOfferClosedHere.indexOf(offer.targetId);
+    if (i !== -1) modelOfferClosedHere.splice(i, 1);
+    renderModelOffer();
+  };
+  modelOfferClosedHere.push(offer.targetId);
+  if (requestSwitch('model', offer.value, reopen, { idleOnly: true }) !== true) reopen();
+  renderModelOffer();
+}
+
+// Not now: closed at once here, and for good everywhere through main's store (K5).
+function dismissModelOffer(offer) {
+  modelOfferSnap = { ...modelOfferSnap, dismissed: modelOfferSnap.dismissed.concat([offer.targetId]) };
+  renderModelOffer();
+  if (window.harness && window.harness.modelOffer) {
+    window.harness.modelOffer.dismiss(offer.targetId).then((snap) => { if (snap) applyModelOffer(snap); }).catch(() => {});
+  }
+}
+
+if (document.getElementById('model-offer')) {
+  document.getElementById('model-offer').addEventListener('click', (e) => {
+    const offer = modelOfferShown;
+    if (!offer) return;
+    if (e.target.closest('#model-offer-use')) { useModelOffer(offer); term.focus(); }
+    else if (e.target.closest('#model-offer-later')) { dismissModelOffer(offer); term.focus(); }
+  });
+}
+
 // The menus sit at body level, position:fixed (renderer.html says why), so
 // each one is placed against its chip when it opens: shown first, so it has a
-// size to measure.
-function toggleMenu(menu, otherMenu, chip) {
+// size to measure. `anchorRect` places it against a rectangle instead (the model menu opened by Ctrl+Shift+M while
+// the chip is hidden: focus mode).
+function toggleMenu(menu, otherMenu, chip, anchorRect) {
   if (!menu) return;
   const opening = menu.hidden;
   if (otherMenu) otherMenu.hidden = true;
   menu.hidden = !opening;
   if (!opening) return;
-  if (chip) {
-    const at = menuPlacement(chip.getBoundingClientRect(),
+  const rect = anchorRect || (chip ? chip.getBoundingClientRect() : null);
+  if (rect) {
+    const at = menuPlacement(rect,
       { width: menu.offsetWidth, height: menu.offsetHeight },
       { width: window.innerWidth, height: window.innerHeight });
     menu.style.left = `${at.left}px`;
@@ -6913,10 +7120,36 @@ function toggleMenu(menu, otherMenu, chip) {
   if (menu === tbModelMenu && tbModelCustom) tbModelCustom.focus({ preventScroll: true });
 }
 
+// DESIGN_MODEL_OFFER.md K8: Ctrl+Shift+M (main's key, app/tab-shell.js shortcutFor -> 'model-menu') opens the model
+// menu: at the chip when it shows, else at the terminal's top-right (focus mode hides the header). Esc closes it and
+// gives the keyboard back to the terminal.
+let modelMenuByKey = false;
+function openModelMenuByKey() {
+  if (!tbModelMenu) return;
+  if (!tbModelMenu.hidden) { closeTopBarMenus(); return; }
+  refreshModelOffer();
+  renderClaudeChoices();
+  const chipShows = !!(tbModelEl && tbModelEl.getClientRects().length && tbModelEl.offsetParent !== null);
+  let anchor = null;
+  if (!chipShows) {
+    const wrap = document.getElementById('termwrap');
+    const r = wrap ? wrap.getBoundingClientRect() : { top: 0, right: window.innerWidth };
+    tbModelMenu.hidden = false;                       // measured before it is placed
+    const w = tbModelMenu.offsetWidth;
+    tbModelMenu.hidden = true;
+    anchor = { left: r.right - w - 12, top: r.top + 8, bottom: r.top + 8 };
+  }
+  toggleMenu(tbModelMenu, tbEffortMenu, chipShows ? tbModelEl : null, anchor);
+  modelMenuByKey = true;
+}
+window.openModelMenu = openModelMenuByKey;
+
 function closeTopBarMenus() {
   const open = (tbModelMenu && !tbModelMenu.hidden) || (tbEffortMenu && !tbEffortMenu.hidden);
   if (tbModelMenu) tbModelMenu.hidden = true;
   if (tbEffortMenu) tbEffortMenu.hidden = true;
+  if (open && modelMenuByKey) term.focus();
+  modelMenuByKey = false;
   return open;
 }
 
@@ -6927,7 +7160,19 @@ function submitCustomModel() {
   closeTopBarMenus();
 }
 
-if (tbModelEl) tbModelEl.addEventListener('click', () => toggleMenu(tbModelMenu, tbEffortMenu, tbModelEl));
+if (tbModelEl) {
+  tbModelEl.addEventListener('click', () => {
+    // K1: the catalogue is re-read on every open; the menu draws from the last answer at once and redraws on the new one.
+    if (tbModelMenu && tbModelMenu.hidden) { refreshModelOffer(); renderClaudeChoices(); }
+    toggleMenu(tbModelMenu, tbEffortMenu, tbModelEl);
+  });
+}
+if (tbModelMenu) {
+  // The Older models group stays as the person left it across a redraw. `toggle` does not bubble: caught on the way down.
+  tbModelMenu.addEventListener('toggle', (e) => {
+    if (e.target && e.target.classList && e.target.classList.contains('tbm-older')) modelOlderOpen = e.target.open;
+  }, true);
+}
 if (tbEffortEl) tbEffortEl.addEventListener('click', () => toggleMenu(tbEffortMenu, tbModelMenu, tbEffortEl));
 if (tbModelMenu) {
   tbModelMenu.addEventListener('click', (e) => {
@@ -7027,7 +7272,7 @@ function applyStyleMessage(msg) {
     applyPlainColour();
   } else {
     setPlainColour(false);
-    applyBackground(msg.background, { custom: source === 'override', version: setAt, kind });
+    applyBackground(msg.background, { custom: source === 'override', version: setAt, kind, animated: bgMedia.imageMotionOf(msg.style || msg) });
   }
   if (typeof look.darkness === 'number') {
     document.documentElement.style.setProperty('--bg-darkness', String(look.darkness));
@@ -7699,7 +7944,6 @@ if (window.harness && window.harness.onWindowFocus) {
     applyDim(dim);
     document.body.classList.toggle('unfocused', !focused);
     windowFocused = focused === true;
-    syncLeanMotion();
     mapView();                     // the map moves only while the window is focused
     if (windowFocused) mapPollNow();
   });
@@ -8015,6 +8259,10 @@ function handleControl(msg) {
     roster.clear();
     for (const r of msg.roster || []) roster.set(r.agent, r);
     sessionTurn = msg.turn === undefined ? null : msg.turn;
+    // An older host sends no guard: unknown, so this tab shows the four aliases and no banner (fail closed).
+    sessionModelGuard = Array.isArray(msg.modelGuard) ? msg.modelGuard.filter(k => typeof k === 'string') : null;
+    modelChoicesHtml = null;
+    renderModelOffer();
     // The terminal bar: the latest prompt (no place in this buffer: it shows) and the bedtime night; both absent
     // from an older host, which is "none", never a stale one.
     applyBarPrompt(msg.prompt, false);
@@ -8193,7 +8441,7 @@ function handleControl(msg) {
     clearStaleNotice('model');
     if (pendingModel) {
       const res = pendingResolver(pendingModel, {
-        type: 'truth', kind: 'model', at: msg.at, matches: modelMatches(liveModel, pendingModel.value),
+        type: 'truth', kind: 'model', at: msg.at, matches: modelMatches(liveModel, pendingModel.value, modelAliasTargets()),
       });
       pendingModel = res.pending;
     }
@@ -8227,11 +8475,19 @@ function handleControl(msg) {
     return;
   }
   if (msg.type === 'health') return;   // #163: nothing in the page draws the pass rate now
+  // PR #291 Dexter r2 R2-3: the host takes the guard when it spawns the session; a page attached before that hears it here.
+  if (msg.type === 'modelGuard') {
+    sessionModelGuard = Array.isArray(msg.modelGuard) ? msg.modelGuard.filter(k => typeof k === 'string') : null;
+    modelChoicesHtml = null;
+    renderTopBar();
+    return;
+  }
   if (msg.type === 'turn') {
     sessionTurn = msg.turn === undefined ? null : msg.turn;
     agentPauses.turnIs(sessionTurn, Date.now());     // the busy -> idle edge is where an agent Pause's timeout starts counting
     // ...so the card is drawn again PAUSE_TIMEOUT_MS after it, not only after the click: a quiet idle session sends no other frame.
     if (sessionTurn === 'idle' && agentPauses.waiting()) setTimeout(renderRoster, window.agentPauseDisplay.PAUSE_TIMEOUT_MS + 500);
+    renderModelOffer();           // DESIGN_MODEL_OFFER.md K6: the offer shows only while the session is idle
     chatRefreshView();            // BACKLOG #157: a dialog sends the chat back to the terminal; the turn resuming brings it again. Never throws (it falls back to the terminal)
     paintBar();
     reportTabStatus();
@@ -8240,6 +8496,12 @@ function handleControl(msg) {
   }
   if (msg.type === 'chat') {
     chatApply(msg.chat);
+    return;
+  }
+  if (msg.type === 'chat-doing') {
+    // PR #295 Miguel I1: only the working line's task changed (a tool started or ended); the conversation is not re-sent
+    chatData = { ...chatData, doing: typeof msg.doing === 'string' ? msg.doing : null };
+    chatRefreshView();
     return;
   }
   if (msg.type === 'map') {
@@ -8515,7 +8777,7 @@ function connect() {
       renderQuota({ ok: false, state: 'absent', windows: [], error: 'the connection to the session dropped' });
     }
     // Nobody is telling us what the session is doing now: unknown, not the last thing it said.
-    if (sessionTurn !== null) { sessionTurn = null; paintBar(); reportTabStatus(); chatRefreshView(); }
+    if (sessionTurn !== null) { sessionTurn = null; paintBar(); reportTabStatus(); chatRefreshView(); renderModelOffer(); }
     // ...and the same for what the CLI reported about itself (OSC 7501): no program state, no header dot class.
     applyProgramStatus(null, 'lost');
     // The night is the host's word and nobody is telling us now: unknown (no night tab, no moon), not the last word.
@@ -8868,7 +9130,7 @@ async function pasteFromClipboard() {
 // The type box writes to the pty exactly like typing: the same frames and the same occupancy confirm (userInput).
 const chatStore = (() => { try { return { read: (k) => localStorage.getItem(k), write: (k, v) => localStorage.setItem(k, v) }; } catch { return null; } })();
 let chatWanted = chatViewState.readWanted(chatStore, CWD);
-let chatData = { messages: [], working: false };
+let chatData = { messages: [], working: false, doing: null };
 let chatShown = false;
 const chatBtn = document.getElementById('chat-btn');
 const chatUi = chatDisplay.create({
@@ -8930,7 +9192,7 @@ function chatPaint() {
   chatBtn.hidden = shell;
   chatBtn.setAttribute('aria-pressed', String(chatWanted));
   document.body.classList.toggle('chat-on', chatShown);
-  chatUi.update({ messages: chatData.messages, working: chatData.working, view });
+  chatUi.update({ messages: chatData.messages, working: chatData.working, doing: chatData.doing, program: programRoot, view });   // #206: the task on the working line
   if (chatShown && !was) chatUi.focusInput();
   else if (!chatShown && was) term.focus();          // the CLI needs you, or the chat was switched off: the keyboard goes to the terminal
 }
@@ -8943,7 +9205,8 @@ function chatToggle() {
 
 function chatApply(chat) {
   const ok = chat && typeof chat === 'object' && Array.isArray(chat.messages);
-  chatData = ok ? { messages: chat.messages, working: chat.working === true } : { messages: [], working: false };
+  chatData = ok ? { messages: chat.messages, working: chat.working === true, doing: typeof chat.doing === 'string' ? chat.doing : null }
+    : { messages: [], working: false, doing: null };
   chatRefreshView();
 }
 

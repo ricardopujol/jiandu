@@ -48,11 +48,15 @@ const quitMark = createQuitLog(QUIT_LOG_FILE);
 if (QUIT_LOG_FILE) wireQuitLog(app, quitMark);
 const { registerClipboardHandlers } = require('./clipboard-bridge');
 const { registerFavouriteHandlers } = require('./favourites-bridge');
+const {
+  catalogDir, createModelOffer, registerModelOfferHandlers, watchModelOffer, OFFER_KEY: MODEL_OFFER_KEY,
+} = require('./model-offer-bridge');
 const { registerAvatarHandlers, watchImagesEnabled, AVATAR_KEY } = require('./avatar-bridge');
 const { registerLayoutHandlers, watchLayout, LAYOUT_KEY, TREE_NAMES, PRESET_NAMES } = require('./layout-bridge');
 const { registerFontHandlers, FONT_NAMES, uiFontScript, readFontSettings } = require('./fonts-bridge');
 const { registerChromeHandlers, watchChromeSettings, CHROME_KEY } = require('./window-chrome-bridge');
 const { registerPlaybackHandlers } = require('./playback-bridge');
+const { createVideoPause } = require('./video-pause');
 const { registerLeanHandlers, createLeanUnit, PUSH_CHANNEL: LEAN_PUSH, FACES_PUSH: LEAN_FACES_PUSH } = require('./lean-bridge');
 const { createLean, unionDismissed } = require('./lean-state');
 const { NO_PORT_ERROR } = require('./tab-shell');
@@ -549,9 +553,20 @@ const worktreeCleanup = createWorktreeCleanup({
   log: (l) => console.log(l),
   onChange: () => { if (homeWindow.isOpen()) homeController.syncSoon(); },
 });
+// #213 (documentation/DESIGN_ROUND_2026-12-22.md Lane 3): "Pause video backgrounds in every window", set only from Home's Machine tab.
+// ONE state for the app's life and never saved (V3: every start plays videos). A change goes to every project window on the playback
+// push (each video background holds its first frame); a window opened later reads it at its page's first ask. Home is not pushed
+// from here: the only setter is Home's own ask, and the controller publishes once after it (Miguel G2: this pushed it twice).
+const videoPause = createVideoPause({
+  onChange: () => {
+    if (playback) playback.recheck();
+  },
+});
 const homeController = createHomeController({
   record: homeRecord,
   cleanup: worktreeCleanup,
+  machine: { videosPaused: () => videoPause.get(), setVideosPaused: (on) => videoPause.set(on),
+    movingWindows: () => (playback ? playback.movingWindows() : null) },
   readRecents: () => readRecentsOffThread({ projectsDir: readSeams(process.env).projectsDir || undefined, limit: HOME_RECENTS }),
   // each LIVE project window's tabs, needs and lanes (app/home-controller.js windowFacts; a dead registered window is closed: Dexter 8)
   windows: () => windowFacts(registry.list(), needsYouKeys),
@@ -838,6 +853,17 @@ function registerIpc() {
     if (!isTabView(e.sender) || !viewOwner(e.sender).stripAccent.report(e.sender, hex)) return;   // only a #rrggbb is kept
     viewOwner(e.sender).pushStripAccent();
   });
+  // The look's app and text colours, for focus mode's tab row (DESIGN_FOCUS_COLOUR_FRAME C3/C12): each a #rrggbb, kept
+  // per tab page like the accent; pushed when either one changed. A null (the look has no such colour) clears that tab's, so the
+  // row goes back to the strip's own colour, never a previous look's (Miguel G1). Anything else that is not a #rrggbb is ignored.
+  ipcMain.on('tab:frame', (e, bg, text) => {
+    if (!isTabView(e.sender)) return;
+    const owner = viewOwner(e.sender);
+    const take = (store, v) => (v === null ? store.forget(e.sender) : store.report(e.sender, v));
+    const keptBg = take(owner.stripFrameBg, bg);
+    const keptText = take(owner.stripFrameText, text);
+    if (keptBg || keptText) owner.pushStripAccent();
+  });
   ipcMain.on('tab:close', (e) => {
     const tab = tabOf(e.sender);
     if (!tab) return;
@@ -987,6 +1013,14 @@ function registerIpc() {
   // favourites-bridge.js's header for why main owns this store directly.
   registerFavouriteHandlers({ ipcMain, store: uiStore, isSender: isTabView });
 
+  // The model menu's real names and the new-model offer (DESIGN_MODEL_OFFER.md): the CLI's own catalogue file, read
+  // at launch, on every menu open (the page asks) and on a change; Not now kept install-wide next to the favourites.
+  const modelCatalogDir = catalogDir({ env: process.env });
+  const modelOffer = createModelOffer({ store: uiStore, dir: modelCatalogDir, env: process.env, log: (l) => console.log(l) });
+  registerModelOfferHandlers({ ipcMain, offer: modelOffer, isSender: isTabView, send: pushToAll });
+  const stopModelOfferWatch = watchModelOffer({ dir: modelCatalogDir, storeFile: uiStore.pathOf(MODEL_OFFER_KEY), offer: modelOffer, send: pushToAll });
+  app.on('will-quit', () => { stopModelOfferWatch(); });
+
   // Agent pictures (BACKLOG C #13, #18): the file picker for a portrait and the
   // install-wide "show agent images" toggle, persisted GLOBALLY next to
   // look-global -- see avatar-bridge.js. A push goes to EVERY tab view.
@@ -1013,7 +1047,11 @@ function registerIpc() {
 
   // Backlog #34: the background video plays only while the window is on screen and on mains.
   // Main reports the facts only it knows (minimised, hidden, on battery); the page decides. One registration; each window is watched.
-  playback = registerPlaybackHandlers({ ipcMain, powerMonitor, isSender: isTabView, winOf: (sender) => { const p = viewOwner(sender); return p ? p.win : null; } });
+  // #213 V2: main's video pause rides on the same push (app/video-pause.js). V6: each page reports whether it shows a moving background;
+  // a change in how many windows do is pushed to Home, whose Machine tab counts them.
+  playback = registerPlaybackHandlers({ ipcMain, powerMonitor, isSender: isTabView, winOf: (sender) => { const p = viewOwner(sender); return p ? p.win : null; },
+    onMovingChange: () => { if (homeWindow.isOpen()) homeController.syncSoon(); },
+    videosPaused: () => videoPause.get() });
   registry.forEach(watchPlayback);      // a window made before this ran (every later one is watched from its onWindowCreated)
 
   // Lean mode (BACKLOG #62): each window's own state, told to that window's tab pages and strip (app/lean-bridge.js createLeanUnit, made

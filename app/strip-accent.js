@@ -20,6 +20,13 @@ function createStripAccent() {
       reported.set(view, hex);
       return true;
     },
+    /**
+     * Forget what `view` reported, so it shows null (the strip's own) again: a look with no colour for it (focus mode's frame,
+     * DESIGN_FOCUS_COLOUR_FRAME C3/C12, Miguel G1). Returns whether there was one to forget.
+     */
+    forget(view) {
+      return !!view && typeof view === 'object' && reported.delete(view);
+    },
     /** The accent for the strip while `view` is selected: its own, or null (the strip's default). */
     show(view) {
       return view && typeof view === 'object' && reported.has(view) ? reported.get(view) : null;

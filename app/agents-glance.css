@@ -17,6 +17,9 @@
 body.chat-on #agents-glance { display: none; }
 #termwrap:has(#terminal-bar:not([hidden])) #agents-glance,
 #termwrap:has(#terminal-banner:not([hidden])) #agents-glance { top: 44px; }
+/* The new-model offer (#291, renderer.html #model-offer) is a top bar over the whole width too, at 46px when the terminal bar is up. */
+#termwrap:has(#model-offer:not([hidden])) #agents-glance { top: 44px; }
+body.bar-open #termwrap:has(#model-offer:not([hidden])) #agents-glance { top: 84px; }
 /* Anchored at the right, the box is only as wide as its content and grows leftward; each face after the first overlaps the one
    before it by 6 px, ringed in the terminal's colour so the edge reads. */
 #agents-glance .glance-face {

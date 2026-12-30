@@ -74,6 +74,7 @@ const { normalizeCatalogue } = require('./models');
 const { createCatalogueCache } = require('./catalogue-cache');
 const { addSeat, removeSeat, seatWarnings, MAX_SEATS } = require('./seats');
 const { backgroundFor } = require('./background');
+const { fileMotion } = require('./image-motion');
 const { setBackground, resetBackground, resolveStyle, setLook, setMode, readLook, seedLookIfNew, rerollLook, matchLook } = require('./style');
 const { hasClaudeHistory } = require('./recent');
 const { projectRoots } = require('./project-roots');
@@ -153,6 +154,7 @@ const { markFromEnv } = require('./probe-mark');
 const { pickerPayload, createProjectsReader } = require('./project-picker');
 const { resolveLaunchTarget, pickShell, shellEnv } = require('./launch-target');
 const { ptyEnv } = require('./pty-env');
+const { createSpawnGuard } = require('./model-guard');
 const { samePath } = require('./project-path');
 const { lockPathFor, acquire: acquireSessionLock, release: releaseSessionLock,
         updateOwn: updateSessionLock, readHolder } = require('./session-lock');
@@ -655,8 +657,10 @@ const promptKeeper = createPromptKeeper();
 // and on every change; the transcript is read once, for a resumed session's earlier messages, and only as a fallback (host/chat-transcript.js).
 const chatFeed = createChatFeed();
 function noteChat(ev) {
-  const changed = chatFeed.handle(ev);
-  if (changed) broadcastControl({ type: 'chat', chat: chatFeed.snapshot() });
+  // A tool call's task goes in its own small 'chat-doing' frame, never with the whole conversation (PR #295 Miguel I1).
+  const frame = chatFeed.note(ev);
+  if (frame) broadcastControl(frame);
+  const changed = !!frame && frame.type === 'chat';
   if (ev.event === 'Stop' && changed) {
     // Stop.last_assistant_message is only the turn's LAST text block: the rest of what Claude wrote this turn is in the transcript.
     const id = chatFeed.lastReplyId();
@@ -864,6 +868,8 @@ function currentStyle() {
   return {
     background: r.background, source: r.source, kind: r.kind, setAt: r.setAt, look: r.look,
     cliTheme: RUNNING_CLI_THEME,
+    // #213 V7: whether the picture MOVES, read from its content once per picture (host/image-motion.js); null is not known
+    animated: r.kind === 'image' ? fileMotion(r.background) : null,
     theme: applyLook(theme, r.look),
   };
 }
@@ -1938,6 +1944,11 @@ const INHERITED_SESSION_VARS = [
   'CLAUDE_CUSTOM_MOD_TOKEN',
 ];
 
+// PR #291 Dexter 1 / r2 R2-3: the model-routing key NAMES this tab's claude runs with (host/model-guard.js), taken at the
+// spawn from the env the pty is handed (the provider's included) and the settings files as they are then; every hello sends
+// that value, never a fresh read. null before the first spawn and for a shell tab (no model): the page fails closed.
+const spawnGuard = createSpawnGuard();
+
 function cleanEnv() {
   const env = { ...process.env };
   for (const k of INHERITED_SESSION_VARS) delete env[k];
@@ -2026,19 +2037,27 @@ function startSession() {
   // arrived while blocked or booting only reached termState, which starts at
   // 120x30 and follows every validated resize since.
   const { cols, rows } = termState.size();
-  const spawnPty = () => pty.spawn(SHELL ? SHELL_TARGET.bin : liveClaudeBin(), SHELL ? SHELL_TARGET.args : claudeArgs(), {
+  const spawnPty = () => {
+    // host/pty-env.js: a shell tab (A5) gets the person's environment and the worktree's and none of the harness's own; a claude
+    // session is marked and gets the mod's and the provider's. Every kind gets PYTHON_BASIC_REPL=1 (BACKLOG #74 F (2)).
+    const env = ptyEnv({ kind: SHELL ? 'shell' : SIDE ? 'side' : 'branch', base: cleanEnv(), shellEnv, sessionEnv, providerEnv,
+      // BACKLOG #119 A2: where the mod (loaded with --plugin-dir) posts, and the per-spawn token that authorises it. Only when the
+      // mod server is up; the window's session token never goes here.
+      modEnv: modPort === null ? {} : { CLAUDE_CUSTOM_MOD_PORT: String(modPort), CLAUDE_CUSTOM_MOD_TOKEN: MOD_TOKEN } });
+    if (!SHELL) {
+      spawnGuard.take({ env, cwd: CWD, configDir: claudeConfigDir({ env, cwd: CWD }) });
+      broadcastControl({ type: 'modelGuard', modelGuard: spawnGuard.value() });
+    }
+    return spawnPtyWith(env);
+  };
+  const spawnPtyWith = (env) => pty.spawn(SHELL ? SHELL_TARGET.bin : liveClaudeBin(), SHELL ? SHELL_TARGET.args : claudeArgs(), {
     name: 'xterm-256color',
     cols,
     rows,
     cwd: CWD,
     // The bundled ConPTY, so the CLI's OSC 7501 query reaches us and our answer reaches it (host/conpty-choice.js).
     ...PTY_BACKEND.options,
-    // host/pty-env.js: a shell tab (A5) gets the person's environment and the worktree's and none of the harness's own; a claude
-    // session is marked and gets the mod's and the provider's. Every kind gets PYTHON_BASIC_REPL=1 (BACKLOG #74 F (2)).
-    env: ptyEnv({ kind: SHELL ? 'shell' : SIDE ? 'side' : 'branch', base: cleanEnv(), shellEnv, sessionEnv, providerEnv,
-      // BACKLOG #119 A2: where the mod (loaded with --plugin-dir) posts, and the per-spawn token that authorises it. Only when the
-      // mod server is up; the window's session token never goes here.
-      modEnv: modPort === null ? {} : { CLAUDE_CUSTOM_MOD_PORT: String(modPort), CLAUDE_CUSTOM_MOD_TOKEN: MOD_TOKEN } }),
+    env,
   });
   // The clock just before and just after the spawn: ConPTY creates the process inside pty.spawn, so its creation time falls between
   // the two, and the job guard can prove it holds our pty without the proc-start read (host/job-guard.js spawnWindowOf).
@@ -3173,7 +3192,8 @@ wss.on('connection', (ws, req) => {
     theme: styleResolved.theme,
     hooks: helperExists,
     background: styleResolved.background,
-    style: { source: styleResolved.source, kind: styleResolved.kind, setAt: styleResolved.setAt, look: styleResolved.look, cliTheme: RUNNING_CLI_THEME },
+    style: { source: styleResolved.source, kind: styleResolved.kind, setAt: styleResolved.setAt, look: styleResolved.look, cliTheme: RUNNING_CLI_THEME,
+      animated: styleResolved.animated },
     usage: currentUsage(),
     // OSC 7501 (BACKLOG #116): what the CLI reports about itself; { live: false, root: null, children: [] } until it does.
     programStatus: programStatusHost.frame(),
@@ -3182,6 +3202,9 @@ wss.on('connection', (ws, req) => {
     roster: mood.roster().map(r => describe(r.agent, r.state, r.detail)),
     // host/turn-state.js: 'idle' | 'turn' | 'prompt', or null before the session has started
     turn: turnState.snapshot(),
+    // PR #291: the model-routing key names this session runs with (never values), or null when unknown; the page shows
+    // the catalogue's names and the new-model banner only for a first-party session (app/claude-model-catalog.js sessionView).
+    modelGuard: spawnGuard.value(),
     // The terminal bar: the latest main-session prompt (null: none yet) and the bedtime night (null: no night).
     prompt: promptKeeper.snapshot(),
     chat: chatFeed.snapshot(),
